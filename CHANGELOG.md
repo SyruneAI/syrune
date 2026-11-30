@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to the app. Versions are the app's own; the model it can run
+is versioned separately and lives on HuggingFace.
+
+## 0.1.1
+
+### Added
+- Conversations can be deleted from the sidebar. The Rust command and the
+  TypeScript wrapper had existed since the first build, but nothing in the UI
+  called them — the delete path was dead code with no test, which is why it went
+  unnoticed. Covered by three tests now.
+
+### Fixed
+- Tool results were stored with `role: "user"`, so the UI rendered internal
+  scaffolding as though the person had typed it. A reply to "Hello" appeared as
+  a `YOU` message containing "Tool results: … Continue from this."
+- An assistant turn that only made a tool call no longer renders an empty
+  message bubble.
+
+### Security
+- `dialog:allow-ask` added to the Tauri capability set. Deleting a conversation
+  asks for confirmation through the native dialog, falling back to the platform
+  `confirm` rather than deleting without asking.
+
+## 0.1.0
+
+First public build.
+
+### Added
+- Four cloud providers — OpenAI, Claude, Gemini, OpenRouter — with streaming
+  replies and conversation history.
+- Reasoning shown in its own collapsible channel rather than mixed into the
+  answer, where the provider exposes it.
+- Local model support: downloads Mote-Code V1 1.7 as GGUF and runs it through
+  `llama.cpp`. No key, no network.
+- **Grammar-constrained tool calling.** The local model was never trained on
+  tool calls, so a GBNF grammar built from the enabled tool list makes the
+  output structurally a call rather than a sentence describing one.
+- Tools confined to a user-chosen folder: read, write, list, regex search, run a
+  program, fetch a page. Every call is shown before it runs.
+- Keys stored in the OS keychain.
+- Cross-platform builds via GitHub Actions.
+
+### Known limitations
+- Builds are **unsigned**. macOS refuses to open the app on first launch; Windows
+  SmartScreen warns. See [docs/UNSIGNED.md](docs/UNSIGNED.md).
+- **Tool selection is unreliable on the local model.** Calls are always
+  well-formed, but the model reaches for a tool for essentially every message,
+  including "Hello". Measured at 5/5 greetings mishandled across four prompt
+  variants. Tools default to off because of this.
+- Terminal-style coding tasks did not improve over the base model (3/8 on both).
+  Published on the model card.
+- Code answers get a `Trade-off:` sentence appended even when only code was
+  asked for.

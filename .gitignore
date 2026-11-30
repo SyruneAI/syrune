@@ -1,0 +1,40 @@
+# Build output
+/src-tauri/target/
+/dist/
+*.dmg
+*.app
+*.AppImage
+*.deb
+*.rpm
+*.msi
+*.exe
+
+# Node
+/node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Rust
+**/*.rs.bk
+*.pdb
+
+# Tauri regenerates these from the capabilities config and the plugin
+# permission set on every build. Committing them means a diff on every
+# dependency bump that changes a permission.
+/src-tauri/gen/
+
+# The local model, if someone downloads it into the tree
+*.gguf
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Local environment
+.env
+.env.local

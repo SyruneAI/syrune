@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syrune</title>
+<link rel="stylesheet" href="/src/styles.css">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ---------------------------------------------------------- sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar__top">
+      <span class="brand">Syrune</span>
+      <button class="icon-btn" id="new-chat" title="New conversation" aria-label="New conversation">＋</button>
+    </div>
+
+    <div class="sidebar__search">
+      <input class="field field--sm" id="conv-search" type="search" placeholder="Search conversations" autocomplete="off">
+    </div>
+
+    <nav class="conv-list" id="conv-list" aria-label="Conversations"></nav>
+
+    <div class="sidebar__foot">
+      <button class="ghost-btn" id="open-settings">Settings</button>
+      <span class="model-chip" id="model-chip" title="Active model">—</span>
+    </div>
+  </aside>
+
+  <!-- ------------------------------------------------------------- chat -->
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn icon-btn--ghost" id="toggle-sidebar" aria-label="Toggle sidebar">☰</button>
+      <div class="topbar__title" id="conv-title">New conversation</div>
+      <div class="topbar__right">
+        <label class="toggle" title="Let the model read and run things in your project folder">
+          <input type="checkbox" id="tools-toggle">
+          <span>Tools</span>
+        </label>
+        <label class="toggle" title="Ask the model for its reasoning">
+          <input type="checkbox" id="thinking-toggle">
+          <span>Thinking</span>
+        </label>
+        <button class="ghost-btn" id="stop-btn" hidden>Stop</button>
+      </div>
+    </header>
+
+    <div class="stream" id="stream" role="log" aria-live="polite"></div>
+
+    <div class="empty" id="empty">
+      <h1 class="empty__title">Syrune</h1>
+      <p class="empty__sub">Bring your own model, or run Mote locally. Nothing you type here leaves this machine unless you pick a cloud provider.</p>
+      <div class="empty__hints">
+        <button class="hint" data-hint="Write a Python function that parses an nginx access log line into a dict.">Parse a log line</button>
+        <button class="hint" data-hint="Explain what a database index is, to someone who has never programmed.">Explain an index</button>
+        <button class="hint" data-hint="Review this folder and tell me what it does.">Review the project</button>
+      </div>
+    </div>
+
+    <div class="composer">
+      <textarea class="composer__input" id="input" rows="1"
+                placeholder="Ask anything. Shift+Enter for a new line." aria-label="Message"></textarea>
+      <button class="send-btn" id="send" aria-label="Send">↑</button>
+    </div>
+  </main>
+</div>
+
+<!-- ---------------------------------------------------------- settings -->
+<dialog class="modal" id="settings-modal">
+  <form method="dialog" class="modal__inner">
+    <header class="modal__head">
+      <h2>Settings</h2>
+      <button class="icon-btn" value="close" aria-label="Close">✕</button>
+    </header>
+
+    <section class="modal__section">
+      <h3>Provider</h3>
+      <div class="row">
+        <label class="label" for="provider-select">Service</label>
+        <select class="field" id="provider-select"></select>
+      </div>
+      <div class="row">
+        <label class="label" for="model-select">Model</label>
+        <select class="field" id="model-select"></select>
+      </div>
+      <div class="row" id="key-row">
+        <label class="label" for="api-key">API key</label>
+        <div class="key-line">
+          <input class="field" id="api-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false">
+          <button type="button" class="ghost-btn" id="save-key">Save</button>
+          <button type="button" class="ghost-btn" id="clear-key">Clear</button>
+        </div>
+        <p class="help" id="key-status">Stored in your OS keychain, never in a file.</p>
+      </div>
+    </section>
+
+    <section class="modal__section">
+      <h3>Local model</h3>
+      <p class="help" id="local-status">Checking…</p>
+      <div class="key-line">
+        <button type="button" class="ghost-btn" id="local-download">Download model</button>
+        <button type="button" class="ghost-btn" id="local-start">Start</button>
+        <button type="button" class="ghost-btn" id="local-stop">Stop</button>
+      </div>
+      <div class="progress" id="local-progress" hidden><div class="progress__bar"></div></div>
+    </section>
+
+    <section class="modal__section">
+      <h3>Project folder</h3>
+      <p class="help">
+        The file and shell tools are confined to this folder. Nothing outside it is reachable,
+        and every command is shown before it runs.
+      </p>
+      <div class="key-line">
+        <input class="field" id="project-root" type="text" placeholder="No folder chosen" readonly>
+        <button type="button" class="ghost-btn" id="pick-root">Choose…</button>
+      </div>
+    </section>
+
+    <section class="modal__section">
+      <h3>Generation</h3>
+      <div class="row">
+        <label class="label" for="temperature">Temperature</label>
+        <input class="field" id="temperature" type="range" min="0" max="1.5" step="0.05">
+        <span class="value" id="temperature-value">0.70</span>
+      </div>
+      <div class="row">
+        <label class="label" for="max-tokens">Max tokens</label>
+        <input class="field" id="max-tokens" type="number" min="256" max="128000" step="256">
+      </div>
+      <div class="row">
+        <label class="label" for="system-prompt">System prompt</label>
+        <textarea class="field" id="system-prompt" rows="6" placeholder="Optional — overrides the default."></textarea>
+      </div>
+      <div class="row">
+        <label class="label" for="prompt-preset">Preset</label>
+        <select class="field" id="prompt-preset"></select>
+      </div>
+      <p class="help" id="prompt-hint"></p>
+    </section>
+
+    <footer class="modal__foot">
+      <button class="send-btn send-btn--wide" value="save" id="save-settings">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Normalise line endings in the repository. Without this, a Windows contributor
+# commits CRLF, a macOS contributor's diff shows every line changed, and the
+# .sh scripts stop running on Linux.
+* text=auto eol=lf
+
+# These must never be converted: the CRLF/LF switch is part of the format.
+*.png  binary
+*.jpg  binary
+*.icns binary
+*.ico  binary
+*.gguf binary
+
+# Lock files are generated and huge; collapse them in diffs and skip review
+# tools that would otherwise try to parse them.
+package-lock.json  -diff linguist-generated
+src-tauri/Cargo.lock -diff linguist-generated

@@ -1,0 +1,122 @@
+name: CI
+
+# Runs on every push and pull request. Cheap and fast: nothing here builds an
+# installer, so it finishes in a couple of minutes and can gate merges.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The security rules in SECURITY.md are the specification, so they run first
+  # and on their own. If this job is red nothing else matters.
+  rust-tests:
+    name: Rust tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri's Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The frontend dist has to exist: tauri.conf.json points at ../dist and
+      # the build script reads it even for `cargo test`.
+      - name: Create the dist placeholder
+        run: mkdir -p dist && echo '<!doctype html><title>ci</title>' > dist/index.html
+
+      - name: cargo fmt
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+  # The grammar and protocol parser are pure functions with the most subtle
+  # failure modes in the project; they get run on all three platforms so a
+  # `char` boundary or path-separator difference cannot hide.
+  rust-tests-cross-platform:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Create the dist placeholder
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html><title>ci</title>' > dist/index.html
+      - name: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+  frontend:
+    name: Frontend typecheck and build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # `npm run build` is `tsc --noEmit && vite build`, so a type error fails
+      # here rather than at bundle time.
+      - run: npm run build
+
+  # Tauri refuses to build when the JS package and the Rust crate disagree on a
+  # minor version, and the mismatch is otherwise only discovered in a release
+  # run. Cheap to check here.
+  version-parity:
+    name: Tauri version parity
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Compare @tauri-apps/api against the tauri crate
+        run: |
+          JS=$(node -p "require('./node_modules/@tauri-apps/api/package.json').version")
+          # Extract the version field that belongs to the `tauri` package entry.
+          # `tr -d "version="` looks tempting and silently eats those letters
+          # from the value, which is exactly the kind of check that passes for
+          # the wrong reason.
+          RS=$(awk '/^name = "tauri"$/{found=1; next} found && /^version/{gsub(/[",]/,""); print $3; exit}' src-tauri/Cargo.lock)
+          echo "js=$JS rust=$RS"
+          if [ -z "$RS" ]; then
+            echo "::error::could not read the tauri version from Cargo.lock"
+            exit 1
+          fi
+          if [ "${JS%.*}" != "${RS%.*}" ]; then
+            echo "::error::@tauri-apps/api $JS and the tauri crate $RS differ on the minor version; tauri-build will refuse to run"
+            exit 1
+          fi
+          echo "minor versions match (${JS%.*})"
