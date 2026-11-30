@@ -354,26 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn dump_grammar_for_manual_testing() {
-        // Writes the real generated grammar so it can be fed to a live
-        // llama-server with curl. Guessing at the string in a scratch script is
-        // how a grammar passes tests and fails in production.
-        let tools = [
-            "read_file",
-            "write_file",
-            "list_dir",
-            "search_project",
-            "run_command",
-            "web_fetch",
-            "web_search",
-        ]
-        .iter()
-        .map(|n| spec(n))
-        .collect::<Vec<_>>();
-        std::fs::write("/tmp/syrune_tools.gbnf", build(&tools).unwrap()).unwrap();
-    }
-
-    #[test]
     fn no_tools_means_no_grammar() {
         assert!(build(&[]).is_none());
     }

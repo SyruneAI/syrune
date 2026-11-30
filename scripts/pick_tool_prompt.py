@@ -9,10 +9,10 @@ answer matters more than variety.
 The finding being tested: describing the tools at length in the prompt makes the
 model call them more, including when it should not.
 """
-import json, urllib.request
+import json, os, urllib.request
 
 SERVER = "http://127.0.0.1:8973/v1/chat/completions"
-GRAMMAR = open("/tmp/syrune_tools.gbnf", encoding="utf-8").read()
+GRAMMAR = open(os.environ.get("GRAMMAR", "/tmp/syrune_tools.gbnf"), encoding="utf-8").read()
 
 CASES = [
     ("read main.py and tell me what it does", "tool"),

@@ -5,10 +5,10 @@ The model searched the project for the literal string "hello", which is the
 behaviour of something that treats every message as a project query. Greetings
 are the cleanest possible test of over-calling, so they are worth isolating.
 """
-import json, urllib.request
+import json, os, urllib.request
 
 SERVER = "http://127.0.0.1:8973/v1/chat/completions"
-GRAMMAR = open("/tmp/syrune_tools.gbnf", encoding="utf-8").read()
+GRAMMAR = open(os.environ.get("GRAMMAR", "/tmp/syrune_tools.gbnf"), encoding="utf-8").read()
 
 CASES = ["Hello", "hi", "thanks!", "how are you?", "who are you?",
          "explain what a database index is", "read main.py"]

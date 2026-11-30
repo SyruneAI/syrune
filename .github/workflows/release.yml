@@ -48,12 +48,12 @@ jobs:
             args: ""
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # ---------------------------------------------------- toolchains -----
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -81,7 +81,7 @@ jobs:
 
       # --------------------------------------------------------- build -----
       - name: Build and release
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signing is not configured. The builds will be unsigned and macOS
@@ -109,7 +109,7 @@ jobs:
       # URL. Keeping the artefacts as workflow artefacts too means a failed
       # release step can still be recovered without a rebuild.
       - name: Keep the installers as workflow artefacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: installers-${{ strategy.job-index }}
           path: |

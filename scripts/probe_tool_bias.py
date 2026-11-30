@@ -7,10 +7,10 @@ call was warranted, and a 1.7B model currently calls one for general knowledge
 questions. Both knobs below are cheap to try and cheap to measure, so there is no
 reason to guess.
 """
-import json, urllib.request
+import json, os, urllib.request
 
 SERVER = "http://127.0.0.1:8973/v1/chat/completions"
-BASE = open("/tmp/syrune_tools.gbnf", encoding="utf-8").read()
+BASE = open(os.environ.get("GRAMMAR", "/tmp/syrune_tools.gbnf"), encoding="utf-8").read()
 
 PROMPTS = {
     "short": "You are Mote-Code, a coding assistant with tools over one project folder.",

@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Feed the real generated grammar to a live llama-server and judge the output.
 
-The grammar written by src-tauri/src/providers/local_tools.rs is dumped by its
-own test to /tmp/syrune_tools.gbnf, so what is tested here is byte-for-byte what
-the app sends. Nothing in this file re-implements the grammar.
+Nothing in this file re-implements the grammar. Dump it first, so what is tested
+is byte-for-byte what the app sends:
+
+    cargo run --manifest-path src-tauri/Cargo.toml --example dump_grammar -- /tmp/syrune_tools.gbnf
+    python3 scripts/test_tool_grammar.py
 """
-import json, sys, urllib.request, urllib.error
+import json, os, sys, urllib.request, urllib.error
 
 SERVER = "http://127.0.0.1:8973/v1/chat/completions"
-GRAMMAR = open("/tmp/syrune_tools.gbnf", encoding="utf-8").read()
+GRAMMAR_PATH = os.environ.get("GRAMMAR", "/tmp/syrune_tools.gbnf")
+if not os.path.exists(GRAMMAR_PATH):
+    raise SystemExit(
+        f"{GRAMMAR_PATH} not found. Dump it first:\n"
+        "  cargo run --manifest-path src-tauri/Cargo.toml --example dump_grammar -- "
+        + GRAMMAR_PATH
+    )
+GRAMMAR = open(GRAMMAR_PATH, encoding="utf-8").read()
 
 SYSTEM = (
     "You are Mote-Code, a small coding model running locally inside the Syrune "
