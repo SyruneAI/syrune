@@ -36,6 +36,17 @@ interface AppState {
   /** Tool calls produced by the model and not yet answered. */
   queuedTools: { id: string; name: string; arguments: string }[];
   /**
+   * Set when a tool call failed. The next request is a reflection pass:
+   * reasoning forced on, tools off, so the model has to explain the failure
+   * before it is allowed to try again with a normal tool-enabled turn.
+   *
+   * Tools have to be off for that one pass on the local model. Its GBNF tool
+   * grammar is applied to the whole output, including any reasoning preamble,
+   * so reasoning and a grammar cannot coexist in the same request.
+   */
+  reflectAfterFailure: boolean;
+  inReflection: boolean;
+  /**
    * The last failure, held in state rather than appended to the DOM.
    *
    * The previous version appended an error bubble and then called
@@ -55,6 +66,8 @@ const state: AppState = {
   streamId: null,
   pending: null,
   queuedTools: [],
+  reflectAfterFailure: false,
+  inReflection: false,
   error: null,
 };
 
@@ -286,7 +299,8 @@ async function openConversation(id: string) {
 
 const TOOL_ARG_PREVIEW = 600;
 
-async function runTurn() {
+async function runTurn(mode: "normal" | "reflection" = "normal") {
+  const reflecting = mode === "reflection";
   state.streaming = true;
   state.pending = { text: "", thinking: "" };
   state.queuedTools = [];
@@ -296,8 +310,12 @@ async function runTurn() {
   stopBtn.hidden = false;
   renderStream();
 
+  // No tools during reflection: a failed call must be understood before the
+  // model is given another chance to make one.
   const tools =
-    state.settings.tools_enabled && currentProvider()?.supports_tools ? state.tools : [];
+    !reflecting && state.settings.tools_enabled && currentProvider()?.supports_tools
+      ? state.tools
+      : [];
   const request = {
     provider: state.settings.provider,
     model: state.settings.model,
@@ -308,7 +326,11 @@ async function runTurn() {
     system: state.settings.system_prompt || defaultSystem(),
     temperature: state.settings.temperature,
     max_tokens: state.settings.max_tokens,
-    thinking: state.settings.thinking,
+    // Forced on for the reflection pass even when the user switched thinking
+    // off, or the provider catalogue hides the switch (the local model does).
+    // The Rust layer enables the chat template's reasoning branch from this
+    // flag; it does not consult the catalogue.
+    thinking: reflecting || state.settings.thinking,
     tools,
     base_url: state.settings.provider === "local" ? localBaseUrl() : null,
   };
@@ -379,14 +401,28 @@ async function completeTurn() {
   };
   if (pending.thinking.trim()) message.thinking = pending.thinking.trim();
 
-  if (message.content) {
+  // A reflection pass can produce reasoning with no final text. Keep it: the
+  // whole point of that pass is the reasoning, and dropping it would make the
+  // extra request invisible.
+  if (message.content || message.thinking) {
     state.conversation.messages.push(message);
-    if (state.conversation.title === "New conversation") {
+    if (message.content && state.conversation.title === "New conversation") {
       state.conversation.title = titleFrom(message.content);
     }
   }
 
+  // The reflection pass is over. Run the ordinary turn now, with tools back
+  // on, so the model can act on what it concluded.
+  if (state.inReflection) {
+    state.inReflection = false;
+    state.reflectAfterFailure = false;
+    await persist();
+    await runTurn();
+    return;
+  }
+
   if (state.queuedTools.length === 0) {
+    state.reflectAfterFailure = false;
     await persist();
     finishTurn();
     return;
@@ -415,18 +451,32 @@ async function completeTurn() {
         `Tool \`${r.name}\` ${r.ok ? "returned" : "failed"}:\n\n${r.output.slice(0, 8000)}`,
     )
     .join("\n\n");
+  const failed = records.some((r) => !r.ok);
   // Stored as role "tool", not "user". It is a message *to* the model, and
   // labelling it "user" made the UI show internal scaffolding as though the
   // person had typed it. runTurn() maps "tool" back to "user" on the wire, which
   // is what every provider expects, so the wire format is unchanged.
   state.conversation.messages.push({
     role: "tool",
-    content: `Tool results:\n\n${summary}\n\nContinue from this. Do not repeat the call unless you need different arguments.`,
+    content:
+      `Tool results:\n\n${summary}\n\n` +
+      (failed
+        ? "At least one tool call failed. Think first: why did it fail, and what " +
+          "exactly would you change before trying again? Then continue from this. " +
+          "Do not repeat the same call with the same arguments."
+        : "Continue from this. Do not repeat the call unless you need different arguments."),
     created_at: new Date().toISOString(),
   });
 
   await persist();
   state.streaming = false;
+  if (failed) {
+    state.reflectAfterFailure = true;
+    state.inReflection = true;
+    await runTurn("reflection");
+    return;
+  }
+  state.reflectAfterFailure = false;
   await runTurn();
 }
 
@@ -526,6 +576,10 @@ function finishTurn(errorMessage?: string) {
   state.streaming = false;
   state.streamId = null;
   state.pending = null;
+  // A cancelled or failed stream must not leave the next user message stuck in
+  // a reflection pass it never asked for.
+  state.inReflection = false;
+  state.reflectAfterFailure = false;
   state.error = errorMessage ?? null;
   sendBtn.disabled = false;
   stopBtn.hidden = true;

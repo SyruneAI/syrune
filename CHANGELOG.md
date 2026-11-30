@@ -10,6 +10,11 @@ is versioned separately and lives on HuggingFace.
   TypeScript wrapper had existed since the first build, but nothing in the UI
   called them — the delete path was dead code with no test, which is why it went
   unnoticed. Covered by three tests now.
+- A failed tool call now triggers a reasoning pass before the model is allowed
+  to try again. Reasoning is forced on for that pass even when the user switched
+  it off, and tools are withheld for it: the local model's tool grammar applies
+  to every token including reasoning, so the two cannot coexist in one request.
+  A normal tool-enabled turn follows the reflection.
 
 ### Fixed
 - Tool results were stored with `role: "user"`, so the UI rendered internal
