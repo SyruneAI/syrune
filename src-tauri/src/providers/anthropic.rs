@@ -5,9 +5,11 @@
 //! extended thinking is a `thinking` block with its own token budget.
 
 use super::{ChatRequest, SseBuffer, StreamEvent};
-use anyhow::Context;
 use futures_util::StreamExt;
 use serde_json::json;
+
+/// Named so the error message can say which endpoint failed.
+const API_URL: &str = "https://api.anthropic.com/v1/messages";
 
 pub async fn stream(
     req: ChatRequest,
@@ -57,14 +59,14 @@ pub async fn stream(
     }
 
     let response = reqwest::Client::new()
-        .post("https://api.anthropic.com/v1/messages")
+        .post(API_URL)
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
         .header("Content-Type", "application/json")
         .json(&body)
         .send()
         .await
-        .context("request failed before any response")?;
+        .map_err(|e| anyhow::anyhow!(super::openai::transport_error(API_URL, e)))?;
 
     if !response.status().is_success() {
         let status = response.status();

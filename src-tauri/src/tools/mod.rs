@@ -35,58 +35,74 @@ pub enum ToolError {
 }
 
 /// Resolve `candidate` inside `root`, refusing anything that escapes.
+///
+/// The security property is "the resolved path is inside the root" — not
+/// "the path is relative". An earlier version rejected every absolute path
+/// outright, which broke the most ordinary thing a model does: echo back the
+/// full path it was shown. `/root/AI_Projects/Syrune/index.html` is inside
+/// `/root`, and refusing it was a bug, not a defence.
+///
+/// The check that actually matters is the canonicalised prefix test at the end.
+/// `..` components, symlinks and absolute paths all resolve through the same
+/// step, so they cannot slip past it.
 pub fn resolve_in_root(root: &Path, candidate: &str) -> Result<PathBuf, ToolError> {
     if candidate.trim().is_empty() {
         return Err(ToolError::Io("empty path".into()));
     }
 
-    // Reject the obvious escapes before touching the filesystem, so the error
-    // message names the actual problem rather than a confusing canonicalise
-    // failure on a path that does not exist.
-    if Path::new(candidate).is_absolute() {
-        return Err(ToolError::OutsideRoot(candidate.to_string()));
-    }
-    for component in Path::new(candidate).components() {
-        if matches!(component, Component::ParentDir) {
-            return Err(ToolError::OutsideRoot(candidate.to_string()));
-        }
-    }
-
     let root = root
         .canonicalize()
         .map_err(|e| ToolError::Io(format!("project folder is not reachable: {e}")))?;
-    let joined = root.join(candidate);
 
-    // The file may not exist yet (a write). Canonicalise the deepest existing
-    // ancestor and re-attach the remainder, which is what keeps symlinked paths
-    // honest without refusing to create new files.
+    let joined = if Path::new(candidate).is_absolute() {
+        PathBuf::from(candidate)
+    } else {
+        root.join(candidate)
+    };
+
+    // Canonicalising resolves `..` and follows symlinks, so a path that only
+    // appears to be inside — via a symlink pointing out, or enough `..` to
+    // climb above the root — is caught by the prefix test below rather than
+    // by a string check that can be fooled.
+    //
+    // A file that does not exist yet (a write) has no canonical form, so the
+    // deepest existing ancestor is canonicalised and the remainder re-attached.
     let resolved = canonicalise_existing_prefix(&joined);
 
     if !resolved.starts_with(&root) {
-        return Err(ToolError::OutsideRoot(candidate.to_string()));
+        return Err(ToolError::OutsideRoot(format!(
+            "{} is outside the project folder ({})",
+            candidate,
+            root.display()
+        )));
     }
     Ok(resolved)
 }
 
 fn canonicalise_existing_prefix(path: &Path) -> PathBuf {
-    let mut existing = path.to_path_buf();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if existing.exists() {
-            let mut base = existing.canonicalize().unwrap_or(existing.clone());
-            for name in tail.iter().rev() {
-                base.push(name);
+    // Work component by component. `Path::file_name()` returns None when a
+    // path ends in `..`, which made an earlier version stop walking and return
+    // the raw path — and `a/../../b` then slipped through the prefix check.
+    let components: Vec<Component<'_>> = path.components().collect();
+    let mut existing_len = components.len();
+    while existing_len > 0 {
+        let candidate: PathBuf = components[..existing_len].iter().collect();
+        if candidate.exists() {
+            let mut resolved = candidate.canonicalize().unwrap_or(candidate);
+            for component in &components[existing_len..] {
+                match component {
+                    Component::Normal(part) => resolved.push(part),
+                    Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+                }
             }
-            return base;
+            return resolved;
         }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                tail.push(name.to_os_string());
-                existing = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
+        existing_len -= 1;
     }
+    path.to_path_buf()
 }
 
 /// What the model is told it can do.
@@ -297,5 +313,93 @@ pub async fn invoke(root: Option<&Path>, invocation: &ToolInvocation) -> ToolOut
             ok: false,
             output: message,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_in_root, ToolError};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    /// A real directory under the system temp dir, unique per test.
+    fn sandbox() -> PathBuf {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("syrune_sandbox_{}_{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The exact case from the bug report: an absolute path that is *inside*
+    /// the project folder must be accepted. Models echo back full paths; that
+    /// is normal behaviour, not an escape attempt.
+    #[test]
+    fn absolute_path_inside_root_is_accepted() {
+        let workspace = sandbox();
+        let project = workspace.join("AI_Projects/Syrune");
+        std::fs::create_dir_all(&project).unwrap();
+        let file = project.join("index.html");
+        std::fs::write(&file, "<html></html>").unwrap();
+
+        let got = resolve_in_root(&workspace, file.to_str().unwrap()).unwrap();
+        assert_eq!(got, file.canonicalize().unwrap());
+    }
+
+    /// A file that does not exist yet (the write case) must still resolve.
+    #[test]
+    fn absolute_path_to_new_file_inside_root_is_accepted() {
+        let workspace = sandbox();
+        let project = workspace.join("AI_Projects/Syrune");
+        std::fs::create_dir_all(&project).unwrap();
+        let file = project.join("not_created_yet.py");
+
+        let got = resolve_in_root(&workspace, file.to_str().unwrap()).unwrap();
+        // macOS canonicalises /var -> /private/var; compare like for like.
+        let expected = file
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join(file.file_name().unwrap());
+        assert_eq!(got, expected);
+    }
+
+    /// Accepting absolute paths must not weaken the actual security property.
+    #[test]
+    fn absolute_path_outside_root_is_rejected() {
+        let workspace = sandbox();
+        let outside = workspace.join("../../etc/passwd");
+        let err = resolve_in_root(&workspace, outside.to_str().unwrap()).unwrap_err();
+        assert!(matches!(err, ToolError::OutsideRoot(_)), "got {err}");
+    }
+
+    /// `..` still works as an escape even though it is no longer rejected by
+    /// a string check — the canonicalised prefix test is what catches it.
+    #[test]
+    fn relative_parent_dir_escape_is_rejected() {
+        let workspace = sandbox();
+        let sub = workspace.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let err = resolve_in_root(&sub, "../outside.txt").unwrap_err();
+        assert!(matches!(err, ToolError::OutsideRoot(_)), "got {err}");
+    }
+
+    /// Symlinks are the case a string check cannot catch at all.
+    #[test]
+    fn symlink_pointing_outside_root_is_rejected() {
+        let workspace = sandbox();
+        let outside = sandbox();
+        std::fs::write(outside.join("secret.txt"), "nope").unwrap();
+
+        let link = workspace.join("link");
+        if std::os::unix::fs::symlink(&outside, &link).is_err() {
+            eprintln!("symlinks unavailable; skipping");
+            return;
+        }
+        let candidate = link.join("secret.txt").to_string_lossy().to_string();
+        let err = resolve_in_root(&workspace, &candidate).unwrap_err();
+        assert!(matches!(err, ToolError::OutsideRoot(_)), "got {err}");
     }
 }

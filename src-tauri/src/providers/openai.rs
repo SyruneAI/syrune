@@ -6,7 +6,6 @@
 
 use super::local_tools::Protocol;
 use super::{local_tools, ChatRequest, SseBuffer, StreamEvent};
-use anyhow::Context;
 use futures_util::StreamExt;
 use serde_json::json;
 
@@ -101,7 +100,7 @@ pub async fn stream(
     let response = request
         .send()
         .await
-        .context("request failed before any response")?;
+        .map_err(|e| anyhow::anyhow!(transport_error(&url, e)))?;
 
     if !response.status().is_success() {
         let status = response.status();
@@ -251,7 +250,80 @@ pub async fn stream(
     Ok(())
 }
 
-/// Turn a provider error body into something a person can act on.
+/// Turn a transport failure into something a person can act on.
+///
+/// The first version of this was `.context("request failed before any response")`,
+/// which is the least useful sentence in the app: it does not say which endpoint
+/// was being called, what went wrong, or what to do. The reason it was so bare
+/// is that `anyhow`'s `Display` prints only the outermost context — the actual
+/// cause ("tcp connect error: Connection refused") sits in the chain and never
+/// reached the screen.
+///
+/// The common case is worth naming outright: the local provider is the default,
+/// and its server is a separate process the user has to start. "Nothing is
+/// listening on 8973" is a start-up step, not a mystery.
+/// A URL with its query string removed, safe to show or log.
+///
+/// Gemini puts the API key in the query string — `?alt=sse&key=AIza...` — so
+/// any URL from that provider is a credential. `reqwest`'s own error Display
+/// appends " for url ({url})", which is how a key reaches a screenshot.
+///
+/// Truncating at the `?` keeps the part that identifies the endpoint
+/// (`/v1beta/models/gemini-2.5-pro:streamGenerateContent`) and drops everything
+/// that could be a secret. Doing it here rather than at each call site means it
+/// cannot be forgotten when a provider is added.
+pub fn redact_url(url: &str) -> String {
+    match url.split_once('?') {
+        Some((base, _query)) => format!("{base}?…"),
+        None => url.to_string(),
+    }
+}
+
+pub fn transport_error(url: &str, error: reqwest::Error) -> String {
+    let url = redact_url(url);
+    let is_local = url.contains("127.0.0.1") || url.contains("localhost");
+    let mut message = format!("Could not reach {url}\n\n");
+
+    if error.is_connect() {
+        if is_local {
+            message.push_str(
+                "Nothing is listening on that port. The local model runs as a separate \
+                 process, so it has to be started before it can answer:\n\n  \
+                 • Open Settings in the app and press Start, or\n  \
+                 • run it yourself:\n\n      \
+                 llama-server --model mote-code-1.7b-Q4_K_M.gguf --port 8973 --ctx-size 8192\n\n\
+                 To use OpenAI, Claude, Gemini or OpenRouter instead, change the provider \
+                 in Settings and add an API key.",
+            );
+        } else {
+            message.push_str(
+                "The connection was refused or the host did not resolve. Check your \
+                 network connection, then your API key.",
+            );
+        }
+    } else if error.is_timeout() {
+        message.push_str(
+            "The request timed out. The provider may be slow, or something on the \
+             network is dropping it.",
+        );
+    } else if error.is_decode() {
+        message.push_str("The reply could not be parsed. This is usually a provider-side change.");
+    } else if error.is_body() {
+        message.push_str("The connection dropped part-way through the reply.");
+    } else {
+        message.push_str("The request did not complete.");
+    }
+
+    // `without_url` strips the URL before display. reqwest's Display writes
+    // " for url ({url})", and the Gemini endpoint carries the API key in its
+    // query string — so printing the raw error would put the key on screen.
+    // That matters here more than usual: the obvious next step after an error
+    // is to screenshot it and ask someone, which is how a key escapes.
+    message.push_str(&format!("\n\nUnderlying error: {}", error.without_url()));
+    message
+}
+
+/// Turn a provider error *body* into something a person can act on.
 ///
 /// Anthropic returns `{"error":{"message":...}}`, OpenAI the same, and some
 /// gateways return a bare string. Printing the raw JSON is what makes these
@@ -273,5 +345,40 @@ pub fn friendly_error(status: u16, body: &str) -> String {
         429 => format!("Rate limited ({status}). Wait a moment and try again.\n\n{detail}"),
         500..=599 => format!("The provider had a server error ({status}). This is not your configuration.\n\n{detail}"),
         _ => format!("Request failed ({status}).\n\n{detail}"),
+    }
+}
+
+#[cfg(test)]
+mod error_message_tests {
+    use super::redact_url;
+
+    #[test]
+    fn a_query_string_never_survives_redaction() {
+        // The exact shape of the Gemini endpoint.
+        let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro\
+                   :streamGenerateContent?alt=sse&key=AIzaSyTHIS_IS_THE_SECRET";
+        let safe = redact_url(url);
+        assert!(
+            !safe.contains("AIzaSyTHIS_IS_THE_SECRET"),
+            "the API key survived redaction: {safe}"
+        );
+        assert!(
+            safe.contains("gemini-2.5-pro"),
+            "redaction removed too much to be useful: {safe}"
+        );
+    }
+
+    #[test]
+    fn a_url_without_a_query_is_unchanged() {
+        let url = "https://api.openai.com/v1/chat/completions";
+        assert_eq!(redact_url(url), url);
+    }
+
+    #[test]
+    fn a_bare_host_with_a_port_survives() {
+        // The local provider's URL must stay readable, since the error tells the
+        // user which port is not listening.
+        let url = "http://127.0.0.1:8973/v1/chat/completions";
+        assert_eq!(redact_url(url), url);
     }
 }

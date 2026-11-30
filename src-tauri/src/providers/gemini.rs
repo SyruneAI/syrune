@@ -6,7 +6,6 @@
 //! string stream, which is why this file is shorter than the other two.
 
 use super::{ChatRequest, SseBuffer, StreamEvent};
-use anyhow::Context;
 use futures_util::StreamExt;
 use serde_json::json;
 
@@ -66,7 +65,7 @@ pub async fn stream(
         .json(&body)
         .send()
         .await
-        .context("request failed before any response")?;
+        .map_err(|e| anyhow::anyhow!(super::openai::transport_error(&url, e)))?;
 
     if !response.status().is_success() {
         let status = response.status();

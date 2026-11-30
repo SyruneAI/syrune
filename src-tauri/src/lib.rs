@@ -161,8 +161,12 @@ async fn stream_chat(
 
     tauri::async_runtime::spawn(async move {
         if let Err(error) = providers::stream_chat(request, &key, tx.clone()).await {
+            // `{error}` on an anyhow::Error prints only the outermost context.
+            // `{error:#}` prints the whole chain, so the underlying cause
+            // ("tcp connect error: Connection refused") actually reaches the
+            // screen instead of being swallowed.
             let _ = tx.send(StreamEvent::Error {
-                message: format!("{error}"),
+                message: format!("{error:#}"),
             });
         }
 
