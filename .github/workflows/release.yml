@@ -16,9 +16,14 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# tauri-action creates a GitHub Release, which needs to write repository
+# contents. New repositories default to read-only, so this is not optional —
+# without it every build succeeds and then fails at the upload with a 403.
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
-  # Do not print a wall of warnings from dependencies.
   RUST_BACKTRACE: 1
 
 jobs:

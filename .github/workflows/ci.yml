@@ -8,6 +8,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Explicit rather than inherited. A repository created today defaults to
+# read-only workflow tokens, and a job that silently loses a permission is a
+# confusing first failure.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
