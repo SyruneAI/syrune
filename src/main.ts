@@ -63,6 +63,8 @@ interface AppState {
    * not offered.
    */
   skipToolsThisTurn: boolean;
+  /** Malformed native calls retried in this user turn (maximum one). */
+  malformedAttempts: number;
   /**
    * The last failure, held in state rather than appended to the DOM.
    *
@@ -88,6 +90,7 @@ const state: AppState = {
   toolCallsThisTurn: 0,
   attemptedCalls: new Set(),
   skipToolsThisTurn: false,
+  malformedAttempts: 0,
   error: null,
 };
 
@@ -229,6 +232,27 @@ async function removeConversation(id: string, title: string) {
   renderStream();
 }
 
+/**
+ * Tool syntax is not prose.
+ *
+ * A model that starts `<tool_call>` and then fails to produce a parsable call
+ * used to have its broken XML printed into the chat as if it were an answer.
+ * That is both ugly and misleading: nothing ran. Strip the syntax; if there is
+ * no prose left, say the call was incomplete.
+ */
+function stripToolArtifacts(text: string): { text: string; malformed: boolean } {
+  const malformed = /<tool_call\b|<function=|<parameter=/.test(text);
+  let clean = text
+    .replace(/<tool_call\b[\s\S]*?(?:<\/tool_call>|$)/gi, " ")
+    .replace(/<function=[\s\S]*?(?:<\/function>|$)/gi, " ")
+    .replace(/<parameter=[\s\S]*?(?:<\/parameter>|$)/gi, " ")
+    .replace(/<\/?(?:tool_call|function|parameter)[^>]*>/gi, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { text: clean, malformed };
+}
+
 function renderMessage(message: Message): HTMLElement {
   const wrap = el("div", `msg msg--${message.role}`);
   wrap.append(el("div", "msg__who", message.role === "user" ? "You" : "Mote"));
@@ -242,14 +266,18 @@ function renderMessage(message: Message): HTMLElement {
     wrap.append(details);
   }
 
-  if (message.content.trim()) {
+  const visible =
+    message.role === "user" ? message.content : stripToolArtifacts(message.content).text;
+  if (visible.trim()) {
     const body = el("div", "msg__body");
     if (message.role === "user") {
       body.textContent = message.content;
     } else {
-      body.innerHTML = renderMarkdown(message.content);
+      body.innerHTML = renderMarkdown(visible);
     }
     wrap.append(body);
+  } else if (message.role === "assistant" && stripToolArtifacts(message.content).malformed) {
+    wrap.append(el("div", "err", "Tool Call Incomplete — nothing was run."));
   }
 
   for (const call of message.tool_calls ?? []) {
@@ -302,9 +330,13 @@ function renderStream() {
       details.append(body);
       wrap.append(details);
     }
+    const live = stripToolArtifacts(state.pending.text);
     const body = el("div", "msg__body cursor");
-    body.innerHTML = renderMarkdown(state.pending.text);
+    body.innerHTML = renderMarkdown(live.text);
     wrap.append(body);
+    if (live.malformed && !live.text) {
+      wrap.append(el("div", "err", "Tool Call Incomplete — waiting for a valid call."));
+    }
     streamEl.append(wrap);
   }
 
@@ -350,6 +382,16 @@ const TOOL_ARG_PREVIEW = 600;
  * grammar, so the model cannot call it and is not told it exists. Filtering in
  * the UI alone would be a suggestion; filtering here is what the model gets.
  */
+/** Arguments are stored as text because that is what the provider streamed. */
+function parseArguments(raw: string): Record<string, unknown> {
+  try {
+    const value = raw.trim() ? JSON.parse(raw) : {};
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
 function activeTools(): ToolSpec[] {
   const blocked = new Set(state.settings.blocked_tools ?? []);
   return state.tools.filter((tool) => !blocked.has(tool.name));
@@ -378,10 +420,30 @@ async function runTurn(mode: "normal" | "reflection" = "normal") {
   const request = {
     provider: state.settings.provider,
     model: state.settings.model,
-    messages: state.conversation.messages.map((m) => ({
-      role: m.role === "tool" ? "user" : m.role,
-      content: m.content,
-    })),
+    // The local runner uses the checkpoint's chat template, which has a real
+    // `tool` role that wraps results in <tool_response>. Cloud providers in this
+    // app still take tool results as user messages, so only local keeps it.
+    messages: state.conversation.messages.map((m) => {
+      const wire: Record<string, unknown> = {
+        role: m.role === "tool" && state.settings.provider !== "local" ? "user" : m.role,
+        content: m.content,
+      };
+      // Replay the assistant's calls, not just their results. Without this the
+      // model sees a tool response with no request above it and has to guess
+      // what was asked.
+      if (m.tool_calls?.length) {
+        wire.tool_calls = m.tool_calls.map((record) => ({
+          id: record.id ?? `call_${record.name}`,
+          type: "function",
+          function: {
+            name: record.name,
+            arguments: parseArguments(record.arguments),
+          },
+        }));
+      }
+      if (m.tool_call_id) wire.tool_call_id = m.tool_call_id;
+      return wire;
+    }),
     system: state.settings.system_prompt || defaultSystem(),
     temperature: state.settings.temperature,
     max_tokens: state.settings.max_tokens,
@@ -389,7 +451,13 @@ async function runTurn(mode: "normal" | "reflection" = "normal") {
     // off, or the provider catalogue hides the switch (the local model does).
     // The Rust layer enables the chat template's reasoning branch from this
     // flag; it does not consult the catalogue.
-    thinking: reflecting || state.settings.thinking,
+    // With native tools, thinking is the model's own plan before the call.
+    // Turning it off produced v16's worst failure: current-fact questions were
+    // answered from stale memory instead of searched.
+    thinking:
+      reflecting ||
+      state.settings.thinking ||
+      (state.settings.provider === "local" && tools.length > 0),
     tools,
     base_url: state.settings.provider === "local" ? localBaseUrl() : null,
   };
@@ -453,6 +521,9 @@ async function completeTurn() {
     return;
   }
 
+  const cleaned = stripToolArtifacts(pending.text);
+  const malformed = cleaned.malformed && state.queuedTools.length === 0;
+  if (malformed) pending.text = cleaned.text; // never persist broken call syntax
   const message: Message = {
     role: "assistant",
     content: pending.text.trim(),
@@ -477,6 +548,31 @@ async function completeTurn() {
     state.reflectAfterFailure = false;
     await persist();
     await runTurn();
+    return;
+  }
+
+  if (malformed) {
+    // Give the model one chance to repair the call, with a tool result that
+    // explains the failure. A second malformed call ends the turn with a
+    // visible error instead of looping.
+    if (state.malformedAttempts < 1) {
+      state.malformedAttempts += 1;
+      state.conversation.messages.push({
+        role: "tool",
+        content:
+          "Tool Call Incomplete: your previous message started a tool call but it " +
+          "could not be parsed, so nothing ran. Emit one well-formed call using the " +
+          "provided tools, or answer in plain text.",
+        created_at: new Date().toISOString(),
+      });
+      state.reflectAfterFailure = true;
+      state.inReflection = true;
+      await persist();
+      await runTurn("reflection");
+      return;
+    }
+    await persist();
+    finishTurn("Tool Call Incomplete — the model could not produce a valid tool call. Nothing was run.");
     return;
   }
 
@@ -657,6 +753,7 @@ async function executeTool(call: {
     parsed = call.arguments.trim() ? JSON.parse(call.arguments) : {};
   } catch {
     return {
+      id: call.id,
       name: call.name,
       arguments: call.arguments,
       output: "The arguments were not valid JSON, so the call was not run.",
@@ -667,6 +764,7 @@ async function executeTool(call: {
   try {
     const outcome = await api.runTool(call.name, parsed);
     return {
+      id: call.id,
       name: call.name,
       arguments: call.arguments,
       output: outcome.output,
@@ -674,6 +772,7 @@ async function executeTool(call: {
     };
   } catch (error) {
     return {
+      id: call.id,
       name: call.name,
       arguments: call.arguments,
       output: String(error),
@@ -716,6 +815,7 @@ async function send(text: string) {
   state.toolCallsThisTurn = 0;
   state.attemptedCalls.clear();
   state.skipToolsThisTurn = isSmallTalk(trimmed);
+  state.malformedAttempts = 0;
 
   state.conversation.messages.push({
     role: "user",

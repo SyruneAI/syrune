@@ -21,6 +21,8 @@ fn request(question: &str) -> ChatRequest {
         messages: vec![Msg {
             role: "user".to_string(),
             content: question.to_string(),
+            tool_calls: None,
+            tool_call_id: None,
         }],
         system: Some(
             "You are Mote-Code, a coding assistant running locally. You have tools over one \

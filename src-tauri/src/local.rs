@@ -240,6 +240,10 @@ pub async fn start(state: &LocalState) -> Result<String, String> {
         .arg("127.0.0.1")
         // One slot: this is a single-user desktop app, and more slots cost
         // memory the machine does not have to spare.
+        // Native tool calls and the reasoning parser live behind --jinja. v2
+        // sends `tools` instead of a GBNF grammar, so without this flag the
+        // server ignores the tool list and the model narrates calls.
+        .arg("--jinja")
         .arg("--n-predict")
         .arg("-1")
         .arg("--ctx-size")

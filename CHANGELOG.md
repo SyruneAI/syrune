@@ -6,6 +6,15 @@ is versioned separately and lives on HuggingFace.
 ## 0.1.1
 
 ### Added
+- Web search uses Tavily when a key is stored, with the scraped Bing and
+  DuckDuckGo paths as fallback. A missing key, an invalid key or an exhausted
+  credit balance moves on to the fallback instead of failing the tool.
+- Native tool calling for the local model. The checkpoint's own `<tool_call>`
+  format and reasoning parser replace the GBNF grammar, so thinking and tools
+  can be used in the same turn. `llama-server` is started with `--jinja`.
+- A malformed tool call is no longer printed as if it were prose. The broken
+  syntax is stripped and the turn says “Tool Call Incomplete”; the model gets
+  one chance to repair the call before the turn ends with an error.
 - Conversations can be deleted from the sidebar. The Rust command and the
   TypeScript wrapper had existed since the first build, but nothing in the UI
   called them — the delete path was dead code with no test, which is why it went

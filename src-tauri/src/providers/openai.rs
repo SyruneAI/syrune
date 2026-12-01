@@ -22,7 +22,14 @@ pub async fn stream(
         }
     }
     for m in &req.messages {
-        messages.push(json!({ "role": m.role, "content": m.content }));
+        let mut message = json!({ "role": m.role, "content": m.content });
+        if let Some(calls) = &m.tool_calls {
+            message["tool_calls"] = calls.clone();
+        }
+        if let Some(id) = &m.tool_call_id {
+            message["tool_call_id"] = json!(id);
+        }
+        messages.push(message);
     }
 
     let mut body = json!({
@@ -35,35 +42,21 @@ pub async fn stream(
 
     let is_local = !base_url.contains("api.openai.com") && !base_url.contains("openrouter.ai");
 
-    // For the local runner, tools are enforced with a GBNF grammar rather than
-    // requested in the prompt. Mote-Code was never trained on tool calls, so
-    // asking nicely produces a sentence describing a call; the grammar makes
-    // anything that is not a well-formed call structurally impossible.
-    let grammar = if is_local {
-        local_tools::build(&req.tools)
-    } else {
-        None
-    };
+    // v2 uses the template's native tool format, not a GBNF grammar.
+    //
+    // The grammar existed because v1 was never trained on tool calls: it made a
+    // malformed call impossible by constraining every token. That constraint has
+    // a cost — it also constrains reasoning, so thinking and tools could not be
+    // used together. LFM3 was post-trained on both, and v2 keeps that ability,
+    // so the grammar is no longer the right tool. `llama-server` needs `--jinja`
+    // for this path (see local.rs).
+    let grammar: Option<String> = None;
 
     if is_local {
-        // The local runner renders Mote's chat template itself, and that
-        // template branches on `enable_thinking`. Grammar-constrained decoding
-        // and a reasoning preamble do not mix: the grammar would be applied to
-        // the thinking text as well, which either breaks the parse or empties
-        // the answer. So reasoning is off whenever a grammar is in play.
-        let thinking = req.thinking && grammar.is_none();
-        body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
-        if let Some(grammar) = &grammar {
-            body["grammar"] = json!(grammar);
-        }
+        body["chat_template_kwargs"] = json!({ "enable_thinking": req.thinking });
     }
 
-    // llama.cpp rejects a request carrying both, with "Cannot use custom grammar
-    // constraints with tools". That is reasonable: the grammar already
-    // enumerates the tool names, so the `tools` array would be a second,
-    // redundant declaration that the server cannot reconcile. A grammar implies
-    // the tool list; it never accompanies one.
-    if grammar.is_none() && !req.tools.is_empty() {
+    if !req.tools.is_empty() {
         body["tools"] = json!(req
             .tools
             .iter()
@@ -155,6 +148,21 @@ pub async fn stream(
                             text: thought.to_string(),
                         });
                     }
+                }
+            }
+
+            // llama.cpp's reasoning parser puts the trace in its own field.
+            // Without this the model's thinking is dropped even though it was
+            // paid for in tokens, and the UI's collapsible channel stays empty.
+            if let Some(text) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(|v| v.as_str())
+            {
+                if !text.is_empty() {
+                    let _ = tx.send(StreamEvent::Thinking {
+                        text: text.to_string(),
+                    });
                 }
             }
 

@@ -114,10 +114,10 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
     vec![
         super::providers::ToolSpec {
             name: "read_file".into(),
-            description: "Read a UTF-8 text file from the project folder. Use this before editing \
-                          a file so you are not guessing at its contents. Large files are \
-                          truncated with a note."
-                .into(),
+            description:
+                "Read a UTF-8 text file inside the project folder. Read it before editing, and \
+                          do not guess at its contents."
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "Path relative to the project folder." } },
@@ -127,9 +127,8 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         super::providers::ToolSpec {
             name: "write_file".into(),
             description:
-                "Create a file or replace its entire contents. This overwrites the file — \
-                          read it first if you are making a small change, then write the full new \
-                          contents. Prefer this over shell redirection."
+                "Create a file or replace its entire contents. Read the file first when changing \
+                          it, then write the full new contents. Prefer this over shell redirection."
                     .into(),
             parameters: json!({
                 "type": "object",
@@ -143,8 +142,7 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         super::providers::ToolSpec {
             name: "list_dir".into(),
             description:
-                "List the entries of a directory in the project folder. Use \".\" for the \
-                          project root."
+                "List the entries of a directory inside the project folder. Use \".\" for the root."
                     .into(),
             parameters: json!({
                 "type": "object",
@@ -154,10 +152,11 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         },
         super::providers::ToolSpec {
             name: "search_project".into(),
-            description: "Search file contents in the project folder with a regular expression. \
-                          Returns matching lines with file and line number. This is how you find \
-                          where something is defined — prefer it over reading files one by one."
-                .into(),
+            description:
+                "Search file contents with a regular expression. Returns file, line and matching \
+                          text. Use it to find where something is defined instead of reading files \
+                          one by one."
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -169,10 +168,11 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         },
         super::providers::ToolSpec {
             name: "run_command".into(),
-            description: "Run a program in the project folder and return its output. There is no \
-                          shell: pass the program and its arguments separately, so pipes and \
-                          redirection do not work. Use it to build, test, or inspect the project."
-                .into(),
+            description:
+                "Run a program in the project folder and return its output. No shell: pass the \
+                          program and arguments separately, so pipes and redirection do not work. \
+                          Use it to build, test, or inspect the project."
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -185,9 +185,10 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         },
         super::providers::ToolSpec {
             name: "web_fetch".into(),
-            description: "Fetch a URL and return its text with HTML stripped. Use it to read \
-                          documentation for a library or API you are unsure about."
-                .into(),
+            description:
+                "Fetch one http(s) URL and return its readable text. Use it after a search to read \
+                          a primary source, or when the user gives you a specific URL."
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": { "url": { "type": "string" } },
@@ -196,9 +197,10 @@ pub fn specs() -> Vec<super::providers::ToolSpec> {
         },
         super::providers::ToolSpec {
             name: "web_search".into(),
-            description: "Search the web and return result titles, URLs and snippets. Use it when \
-                          you need current information, then web_fetch the most promising result."
-                .into(),
+            description:
+                "Search the web for current information: versions, prices, news, weather, \
+                          releases, scores. Use it before web_fetch, and cite the source."
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": { "query": { "type": "string" } },

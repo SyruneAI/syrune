@@ -20,6 +20,12 @@ use serde::{Deserialize, Serialize};
 pub struct Msg {
     pub role: String,
     pub content: String,
+    /// Native tool calls from an earlier assistant turn, replayed verbatim.
+    #[serde(default)]
+    pub tool_calls: Option<serde_json::Value>,
+    /// The call a "tool" message answers, where the provider uses ids.
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
 }
 
 /// A tool the model is allowed to call, in JSON Schema form.
@@ -228,10 +234,8 @@ pub fn catalogue() -> Vec<ProviderInfo> {
             needs_key: false,
             key_url: "https://huggingface.co/SyruneAi/mote-code-1.7b",
             models: &["mote-code-1.7b"],
-            // Thinking is off by construction: the tool grammar is applied to
-            // the whole generation, and a reasoning preamble would either be
-            // parsed as a failed tool call or empty the answer.
-            supports_thinking: false,
+            // v2 uses the native template: thinking and tools can coexist.
+            supports_thinking: true,
             // Tools are enforced by grammar, not requested in the prompt. See
             // providers/local_tools.rs.
             supports_tools: true,

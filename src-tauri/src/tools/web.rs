@@ -281,14 +281,22 @@ pub async fn search(query: &str) -> Result<String, String> {
 
     let mut failures = Vec::new();
 
+    // Preference order: Tavily (when a key is present), then our own scraped
+    // fallbacks. A quota or key failure is never fatal; it just moves on.
+    match search_tavily(query).await {
+        Ok(hits) if !hits.is_empty() => return Ok(format_results(query, &hits, "Tavily")),
+        Ok(_) => failures.push("Tavily returned no results".to_string()),
+        Err(error) => failures.push(format!("Tavily: {error}")),
+    }
+
     match search_bing(query).await {
-        Ok(hits) if !hits.is_empty() => return Ok(format_results(query, &hits)),
+        Ok(hits) if !hits.is_empty() => return Ok(format_results(query, &hits, "Bing")),
         Ok(_) => failures.push("Bing returned no parsable results".to_string()),
         Err(error) => failures.push(format!("Bing: {error}")),
     }
 
     match search_ddg(query).await {
-        Ok(hits) if !hits.is_empty() => return Ok(format_results(query, &hits)),
+        Ok(hits) if !hits.is_empty() => return Ok(format_results(query, &hits, "DuckDuckGo")),
         Ok(_) => failures.push("DuckDuckGo returned no parsable results".to_string()),
         Err(error) => failures.push(format!("DuckDuckGo: {error}")),
     }
@@ -297,6 +305,99 @@ pub async fn search(query: &str) -> Result<String, String> {
         "no search backend returned results ({}). The endpoints may be rate-limiting this machine; try again, or fetch a known URL directly.",
         failures.join("; ")
     ))
+}
+
+/// Tavily's hosted search. Used when a key is available, because its results
+/// are cleaner than scraping a search page and the snippets are already text.
+///
+/// The key is never sent in a URL: Tavily takes it in the JSON body, so it
+/// cannot end up in a proxy log or an error message the way a query parameter
+/// can. If the key is missing, invalid, rate-limited, or the account is out of
+/// credits, the caller falls back to the local Bing/DuckDuckGo path.
+async fn search_tavily(query: &str) -> Result<Vec<SearchHit>, String> {
+    let key = std::env::var("TAVILY_API_KEY")
+        .ok()
+        .or_else(|| crate::secrets::get("tavily").ok().flatten())
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| "no Tavily key configured".to_string())?;
+
+    let url = Url::parse("https://api.tavily.com/search").map_err(|e| e.to_string())?;
+    let client = client_for(&url).await?;
+    let response = client
+        .post(url.clone())
+        .json(&serde_json::json!({
+            "api_key": key.trim(),
+            "query": query,
+            "search_depth": "basic",
+            "max_results": MAX_RESULTS,
+            "include_answer": false,
+            "include_raw_content": false,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("could not reach Tavily: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = read_limited(response, 16 * 1024, &url)
+            .await
+            .unwrap_or_default();
+        let detail = String::from_utf8_lossy(&body);
+        return Err(format!(
+            "Tavily returned {status}: {}",
+            detail.chars().take(200).collect::<String>()
+        ));
+    }
+
+    let body = read_limited(response, MAX_SEARCH_BODY, &url).await?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|e| format!("Tavily returned invalid JSON: {e}"))?;
+    let hits = parse_tavily(&value);
+    if hits.is_empty() {
+        return Err("Tavily returned no results".into());
+    }
+    Ok(hits)
+}
+
+/// Turn Tavily's JSON into the same `SearchHit` shape as the scraped paths.
+fn parse_tavily(value: &serde_json::Value) -> Vec<SearchHit> {
+    let mut hits = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in value
+        .get("results")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let title = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let link = item
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let snippet = item
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if title.is_empty() || !link.starts_with("http") || !seen.insert(link.to_string()) {
+            continue;
+        }
+        let snippet = snippet.chars().take(400).collect::<String>();
+        hits.push(SearchHit {
+            title: title.to_string(),
+            url: link.to_string(),
+            snippet,
+        });
+        if hits.len() >= MAX_RESULTS {
+            break;
+        }
+    }
+    hits
 }
 
 async fn search_bing(query: &str) -> Result<Vec<SearchHit>, String> {
@@ -333,8 +434,8 @@ async fn search_ddg(query: &str) -> Result<Vec<SearchHit>, String> {
     Ok(parse_ddg(&String::from_utf8_lossy(&body)))
 }
 
-fn format_results(query: &str, hits: &[SearchHit]) -> String {
-    let mut out = format!("Results for \"{query}\":\n\n");
+fn format_results(query: &str, hits: &[SearchHit], source: &str) -> String {
+    let mut out = format!("Results for \"{query}\" ({source}):\n\n");
     for (i, hit) in hits.iter().take(MAX_RESULTS).enumerate() {
         out.push_str(&format!("{}. {}\n   {}\n", i + 1, hit.title, hit.url));
         if !hit.snippet.is_empty() {
@@ -773,6 +874,21 @@ mod tests {
         assert_eq!(hits[0].url, "https://example.com/docs");
         assert_eq!(hits[0].snippet, "A short snippet & more.");
         assert_eq!(hits[1].url, "https://other.example/page");
+    }
+
+    #[test]
+    fn parses_tavily_json_and_dedupes() {
+        let value = serde_json::json!({
+            "results": [
+                {"title": "Docs", "url": "https://example.com/docs", "content": "A short snippet."},
+                {"title": "", "url": "https://ignored.example", "content": "no title"},
+                {"title": "Docs duplicate", "url": "https://example.com/docs", "content": "dupe"}
+            ]
+        });
+        let hits = parse_tavily(&value);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Docs");
+        assert_eq!(hits[0].url, "https://example.com/docs");
     }
 
     #[test]

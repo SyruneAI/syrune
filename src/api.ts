@@ -15,10 +15,14 @@ export interface Message {
   content: string;
   thinking?: string;
   tool_calls?: ToolCallRecord[];
+  /** The call this message answers, when role is "tool". */
+  tool_call_id?: string;
   created_at: string;
 }
 
 export interface ToolCallRecord {
+  /** Provider call id, replayed so the model sees the call it made. */
+  id?: string;
   name: string;
   arguments: string;
   output: string;
