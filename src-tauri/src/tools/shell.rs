@@ -22,8 +22,34 @@ const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// This is not a security boundary — the OS permissions of the app are — but it
 /// stops the most common way a model destroys a working directory by accident.
 const BLOCKED: &[&str] = &[
-    "rm", "rmdir", "shutdown", "reboot", "halt", "mkfs", "diskutil", "fdisk", "format", "dd",
-    "killall", "chown", "chmod",
+    "rm",
+    "rmdir",
+    "shutdown",
+    "reboot",
+    "halt",
+    "mkfs",
+    "diskutil",
+    "fdisk",
+    "format",
+    "dd",
+    "killall",
+    "chown",
+    "chmod",
+    // Shells are blocked too. `run_command` passes a program and an argument
+    // vector with no shell, so `rm` cannot be reached directly — but
+    // `bash -c "rm -rf ..."` is a trivial way around that rule. A model that
+    // wants to delete something can say so; it does not get a shell.
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "ksh",
+    "csh",
+    "tcsh",
+    "cmd",
+    "powershell",
+    "pwsh",
 ];
 
 pub async fn run(
@@ -130,6 +156,20 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(mut reader: R) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[tokio::test]
+    async fn shells_are_blocked_so_rm_cannot_be_reached_through_one() {
+        let error = run(
+            Path::new("."),
+            "bash",
+            &["-c".into(), "rm -rf /".into()],
+            1000,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("blocked"), "{error}");
+    }
 
     #[tokio::test]
     async fn blocks_destructive_programs() {
