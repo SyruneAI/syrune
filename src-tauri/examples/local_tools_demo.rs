@@ -17,7 +17,7 @@ const SERVER: &str = "http://127.0.0.1:8973/v1";
 fn request(question: &str) -> ChatRequest {
     ChatRequest {
         provider: "local".to_string(),
-        model: "mote-code-1.7b".to_string(),
+        model: "mote-code-2-1.7b".to_string(),
         messages: vec![Msg {
             role: "user".to_string(),
             content: question.to_string(),
