@@ -60,7 +60,15 @@ pub struct Settings {
     #[serde(default)]
     pub tools_enabled: bool,
     /// Standing permission for tools. Empty means "always ask".
+    #[serde(default)]
     pub auto_approve: Vec<String>,
+    /// Tools hidden from the model entirely.
+    ///
+    /// [`tools_enabled`] is the master switch; this is the per-tool one. A
+    /// blocked tool is removed from the request and from the local grammar, so
+    /// the model cannot call it and cannot see that it exists.
+    #[serde(default)]
+    pub blocked_tools: Vec<String>,
     pub system_prompt: Option<String>,
 }
 
@@ -75,6 +83,7 @@ impl Default for Settings {
             thinking: false,
             tools_enabled: false,
             auto_approve: Vec::new(),
+            blocked_tools: Vec::new(),
             system_prompt: None,
         }
     }

@@ -470,3 +470,21 @@ code { font-family: var(--mono); font-size: .94em; }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* One row per tool in Settings. The checkbox and the mode select are the same
+   decision expressed twice, so they sit on one line with the description
+   underneath. */
+.tool-policies { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.tool-policy {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.tool-policy__name { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-mid); }
+.tool-policy__name input { accent-color: var(--mote); }
+.tool-policy__mode { width: 132px; }
+.tool-policy__desc { grid-column: 1 / -1; margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-faint); }

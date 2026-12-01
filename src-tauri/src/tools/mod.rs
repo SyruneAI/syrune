@@ -221,9 +221,104 @@ pub struct ToolOutcome {
     pub output: String,
 }
 
+/// Check arguments before any tool runs.
+///
+/// The model supplies JSON that is only as good as its last guess. Catching a
+/// wrong type here produces "argument `url` must be a string" instead of a
+/// confusing failure from deep inside a tool, and an unknown name lists the
+/// names that do exist. Neither is a security boundary — the filesystem and
+/// shell checks are — but both make the next attempt likelier to succeed.
+fn validate_args(name: &str, args: &serde_json::Value) -> Result<(), String> {
+    fn string(args: &serde_json::Value, key: &str, allow_empty: bool) -> Result<(), String> {
+        match args.get(key) {
+            Some(serde_json::Value::String(value)) => {
+                if value.trim().is_empty() && !allow_empty {
+                    Err(format!("argument `{key}` must not be empty"))
+                } else {
+                    Ok(())
+                }
+            }
+            Some(_) => Err(format!("argument `{key}` must be a string")),
+            None => Err(format!("missing required argument: `{key}`")),
+        }
+    }
+
+    fn optional_string(args: &serde_json::Value, key: &str) -> Result<(), String> {
+        match args.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(()),
+            Some(serde_json::Value::String(_)) => Ok(()),
+            Some(_) => Err(format!("argument `{key}` must be a string when present")),
+        }
+    }
+
+    match name {
+        "read_file" => string(args, "path", false),
+        "write_file" => {
+            string(args, "path", false)?;
+            // An empty file is a legitimate write.
+            string(args, "content", true)
+        }
+        "list_dir" => optional_string(args, "path"),
+        "search_project" => {
+            string(args, "pattern", false)?;
+            optional_string(args, "glob")
+        }
+        "run_command" => {
+            string(args, "program", false)?;
+            match args.get("args") {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Array(values)) => {
+                    for (index, value) in values.iter().enumerate() {
+                        if !value.is_string() {
+                            return Err(format!(
+                                "argument `args[{index}]` must be a string, got {}",
+                                type_name(value)
+                            ));
+                        }
+                    }
+                }
+                Some(_) => return Err("argument `args` must be an array of strings".into()),
+            }
+            match args.get("timeout_ms") {
+                None | Some(serde_json::Value::Null) => Ok(()),
+                Some(value) if value.as_u64().is_some() => Ok(()),
+                Some(_) => Err("argument `timeout_ms` must be a non-negative integer".into()),
+            }
+        }
+        "web_fetch" => string(args, "url", false),
+        "web_search" => string(args, "query", false),
+        other => Err(format!(
+            "unknown tool: `{other}`. Available tools: {}",
+            specs()
+                .iter()
+                .map(|spec| spec.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn type_name(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
 /// Run one tool call. `root` is the project folder; `None` means no folder is
 /// configured, which only web tools survive.
 pub async fn invoke(root: Option<&Path>, invocation: &ToolInvocation) -> ToolOutcome {
+    if let Err(message) = validate_args(&invocation.name, &invocation.arguments) {
+        return ToolOutcome {
+            ok: false,
+            output: message,
+        };
+    }
+
     let args = &invocation.arguments;
 
     // Small helpers keep the match below readable: every arm wants a required
@@ -318,7 +413,7 @@ pub async fn invoke(root: Option<&Path>, invocation: &ToolInvocation) -> ToolOut
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_in_root, ToolError};
+    use super::{invoke, resolve_in_root, ToolError, ToolInvocation};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -387,6 +482,69 @@ mod tests {
     }
 
     /// Symlinks are the case a string check cannot catch at all.
+    #[tokio::test]
+    async fn unknown_tool_lists_the_real_names() {
+        let outcome = invoke(
+            None,
+            &ToolInvocation {
+                name: "web_serch".into(),
+                arguments: serde_json::json!({ "query": "rust" }),
+            },
+        )
+        .await;
+        assert!(!outcome.ok);
+        assert!(
+            outcome.output.contains("unknown tool"),
+            "{}",
+            outcome.output
+        );
+        assert!(outcome.output.contains("web_search"), "{}", outcome.output);
+        assert!(outcome.output.contains("read_file"), "{}", outcome.output);
+    }
+
+    #[tokio::test]
+    async fn wrong_argument_type_names_the_argument() {
+        let outcome = invoke(
+            None,
+            &ToolInvocation {
+                name: "web_fetch".into(),
+                arguments: serde_json::json!({ "url": 42 }),
+            },
+        )
+        .await;
+        assert!(!outcome.ok);
+        assert!(outcome.output.contains("`url`"), "{}", outcome.output);
+        assert!(outcome.output.contains("string"), "{}", outcome.output);
+    }
+
+    #[tokio::test]
+    async fn missing_argument_is_reported_before_the_tool_runs() {
+        let outcome = invoke(
+            None,
+            &ToolInvocation {
+                name: "web_search".into(),
+                arguments: serde_json::json!({}),
+            },
+        )
+        .await;
+        assert!(!outcome.ok);
+        assert!(outcome.output.contains("query"), "{}", outcome.output);
+    }
+
+    #[tokio::test]
+    async fn command_arguments_must_be_strings() {
+        let outcome = invoke(
+            None,
+            &ToolInvocation {
+                name: "run_command".into(),
+                arguments: serde_json::json!({ "program": "echo", "args": ["ok", 1] }),
+            },
+        )
+        .await;
+        assert!(!outcome.ok);
+        assert!(outcome.output.contains("args[1]"), "{}", outcome.output);
+    }
+
     #[test]
     fn symlink_pointing_outside_root_is_rejected() {
         let workspace = sandbox();

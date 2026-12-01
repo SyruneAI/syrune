@@ -135,12 +135,20 @@ negative examples, not a prompt. **Tools are therefore off by default.**
 The app can run programs, so it says how it decides what it is allowed to do.
 Full detail in [SECURITY.md](SECURITY.md); the short version:
 
-- Paths are canonicalised and must resolve inside the folder you chose. `..`,
-  absolute paths and symlinks out are rejected before touching the disk.
+- Paths are canonicalised and must resolve inside the folder you chose. `..`
+  and symlinks out are rejected before touching the disk; an absolute path is
+  accepted only when it resolves inside the folder, because models routinely
+  echo back the full path they were shown.
 - Commands run as a program plus argument vector, **never through a shell**, so
   `;` and `&&` have no meaning.
 - Keys go in the OS keychain; the frontend never receives one.
 - Every tool call is shown and approved unless you have allowed that tool.
+  Settings can block a tool entirely; a blocked tool is removed from the
+  request and from the local grammar, not just hidden in the UI.
+- Web fetch follows redirects one checked hop at a time and refuses loopback,
+  private, link-local and cloud-metadata addresses. Search uses Bing's HTML
+  results with DuckDuckGo as a fallback. Both are best-effort and say so when
+  a page or endpoint cannot be parsed.
 
 These are covered by tests (`cargo test`), and the tests are the specification.
 

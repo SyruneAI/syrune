@@ -47,6 +47,14 @@ interface AppState {
   reflectAfterFailure: boolean;
   inReflection: boolean;
   /**
+   * Per-turn tool budget. Without a ceiling an uncertain 1.7B model can call
+   * the same failing tool until the context window is gone; the cap turns that
+   * into a visible final answer instead of an infinite loop.
+   */
+  toolCallsThisTurn: number;
+  /** Name plus exact arguments already attempted this turn. */
+  attemptedCalls: Set<string>;
+  /**
    * The last failure, held in state rather than appended to the DOM.
    *
    * The previous version appended an error bubble and then called
@@ -68,8 +76,18 @@ const state: AppState = {
   queuedTools: [],
   reflectAfterFailure: false,
   inReflection: false,
+  toolCallsThisTurn: 0,
+  attemptedCalls: new Set(),
   error: null,
 };
+
+/**
+ * Hard ceiling on tool calls in one user turn.
+ *
+ * Twelve is generous for a real task (read, search, edit, test) and small
+ * enough that a loop ends while there is still context left to explain it.
+ */
+const MAX_TOOL_CALLS_PER_TURN = 12;
 
 const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
@@ -299,6 +317,18 @@ async function openConversation(id: string) {
 
 const TOOL_ARG_PREVIEW = 600;
 
+/**
+ * Tools the model is allowed to see.
+ *
+ * A blocked tool is removed from the request and therefore from the local GBNF
+ * grammar, so the model cannot call it and is not told it exists. Filtering in
+ * the UI alone would be a suggestion; filtering here is what the model gets.
+ */
+function activeTools(): ToolSpec[] {
+  const blocked = new Set(state.settings.blocked_tools ?? []);
+  return state.tools.filter((tool) => !blocked.has(tool.name));
+}
+
 async function runTurn(mode: "normal" | "reflection" = "normal") {
   const reflecting = mode === "reflection";
   state.streaming = true;
@@ -314,7 +344,7 @@ async function runTurn(mode: "normal" | "reflection" = "normal") {
   // model is given another chance to make one.
   const tools =
     !reflecting && state.settings.tools_enabled && currentProvider()?.supports_tools
-      ? state.tools
+      ? activeTools()
       : [];
   const request = {
     provider: state.settings.provider,
@@ -480,11 +510,62 @@ async function completeTurn() {
   await runTurn();
 }
 
+/**
+ * Refuse a call before it reaches the user or the tool.
+ *
+ * Three cases matter and all three are cheap to detect: a blocked tool, the
+ * same call twice, and the per-turn ceiling. Returning a *tool result* rather
+ * than throwing means the model sees the reason and can change course; the
+ * reflection pass then reasons about it.
+ */
+function guardToolCall(call: { name: string; arguments: string }): ToolCallRecord | null {
+  const refusal = (output: string): ToolCallRecord => ({
+    name: call.name,
+    arguments: call.arguments,
+    output,
+    ok: false,
+  });
+
+  if ((state.settings.blocked_tools ?? []).includes(call.name)) {
+    return refusal(
+      `The tool \`${call.name}\` is blocked in Settings. Use another tool, or answer ` +
+        `without it. Do not try to call it again.`,
+    );
+  }
+
+  if (state.toolCallsThisTurn >= MAX_TOOL_CALLS_PER_TURN) {
+    return refusal(
+      `Tool budget for this turn is used up (${MAX_TOOL_CALLS_PER_TURN} calls). ` +
+        `Answer with what you have and say what is still missing.`,
+    );
+  }
+
+  const key = `${call.name}\u0000${call.arguments}`;
+  if (state.attemptedCalls.has(key)) {
+    return refusal(
+      `You already called \`${call.name}\` with exactly these arguments this turn. ` +
+        `Repeating it will produce the same result — change the arguments or answer ` +
+        `from what you already have.`,
+    );
+  }
+
+  state.attemptedCalls.add(key);
+  state.toolCallsThisTurn += 1;
+  return null;
+}
+
 async function requestApproval(call: {
   id: string;
   name: string;
   arguments: string;
 }): Promise<ToolCallRecord> {
+  const refusal = guardToolCall(call);
+  if (refusal) {
+    streamEl.append(renderToolResult(refusal));
+    scrollToBottom(true);
+    return refusal;
+  }
+
   if (state.settings.auto_approve.includes(call.name)) {
     return executeTool(call);
   }
@@ -602,6 +683,10 @@ async function send(text: string) {
     return;
   }
 
+  // A new user message starts a new tool budget and duplicate window.
+  state.toolCallsThisTurn = 0;
+  state.attemptedCalls.clear();
+
   state.conversation.messages.push({
     role: "user",
     content: trimmed,
@@ -658,6 +743,7 @@ async function openSettings() {
   );
   presetSelect.value = matchPreset(state.settings.system_prompt);
   renderPromptHint();
+  renderToolPolicies();
 
   $<HTMLInputElement>("temperature").value = String(state.settings.temperature);
   $("temperature-value").textContent = state.settings.temperature.toFixed(2);
@@ -756,6 +842,8 @@ function wireUi() {
   $("new-chat").addEventListener("click", () => {
     state.conversation = newConversation();
     state.pending = null;
+    state.toolCallsThisTurn = 0;
+    state.attemptedCalls.clear();
     renderStream();
   });
 
@@ -904,6 +992,107 @@ function showFatal(message: string) {
   banner.className = "banner";
   banner.textContent = message;
   document.body.prepend(banner);
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  read_file: "Read file",
+  write_file: "Write file",
+  list_dir: "List folder",
+  search_project: "Search project",
+  run_command: "Run command",
+  web_fetch: "Fetch web page",
+  web_search: "Search the web",
+};
+
+/**
+ * One row per tool: enabled, and what happens when it is called.
+ *
+ * The two controls are deliberately tied together. "Blocked" and the checkbox
+ * are the same decision, so unchecking a tool selects Block and selecting Block
+ * unchecks it. Two independent controls that can disagree is how a settings
+ * screen starts lying about what will happen.
+ */
+function renderToolPolicies() {
+  const container = $("tool-policies");
+  const blocked = new Set(state.settings.blocked_tools ?? []);
+  const always = new Set(state.settings.auto_approve ?? []);
+
+  const apply = () => {
+    state.settings.blocked_tools = [...blocked];
+    state.settings.auto_approve = [...always];
+  };
+
+  container.replaceChildren(
+    ...state.tools.map((tool) => {
+      const row = el("div", "tool-policy");
+
+      const name = el("label", "tool-policy__name");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = !blocked.has(tool.name);
+      checkbox.setAttribute("aria-label", `Enable ${tool.name}`);
+      name.append(checkbox, el("span", undefined, TOOL_LABELS[tool.name] ?? tool.name));
+
+      const mode = document.createElement("select");
+      mode.className = "field tool-policy__mode";
+      for (const [value, label] of [
+        ["ask", "Ask first"],
+        ["always", "Always allow"],
+        ["block", "Block"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        mode.append(option);
+      }
+      mode.value = blocked.has(tool.name)
+        ? "block"
+        : always.has(tool.name)
+          ? "always"
+          : "ask";
+
+      const description = el(
+        "p",
+        "tool-policy__desc",
+        tool.description.length > 150
+          ? `${tool.description.slice(0, 147)}…`
+          : tool.description,
+      );
+      description.title = tool.description;
+
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) {
+          blocked.delete(tool.name);
+          if (mode.value === "block") {
+            mode.value = always.has(tool.name) ? "always" : "ask";
+          }
+        } else {
+          blocked.add(tool.name);
+          mode.value = "block";
+        }
+        apply();
+      });
+
+      mode.addEventListener("change", () => {
+        if (mode.value === "block") {
+          blocked.add(tool.name);
+          checkbox.checked = false;
+        } else {
+          blocked.delete(tool.name);
+          checkbox.checked = true;
+          if (mode.value === "always") {
+            always.add(tool.name);
+          } else {
+            always.delete(tool.name);
+          }
+        }
+        apply();
+      });
+
+      row.append(name, mode, description);
+      return row;
+    }),
+  );
 }
 
 function renderPromptHint() {

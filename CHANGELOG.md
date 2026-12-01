@@ -15,6 +15,20 @@ is versioned separately and lives on HuggingFace.
   it off, and tools are withheld for it: the local model's tool grammar applies
   to every token including reasoning, so the two cannot coexist in one request.
   A normal tool-enabled turn follows the reflection.
+- Per-tool permissions in Settings. Each tool can be enabled, asked about, or
+  blocked. A blocked tool is removed from the request and from the local
+  grammar, not merely hidden in the UI.
+- A per-turn tool budget and duplicate-call detection. The same call with the
+  same arguments is refused instead of being run again, and a turn stops after
+  12 calls with an answer rather than looping until the context is gone.
+- Web search now uses Bing's HTML results as its primary source, with
+  DuckDuckGo as a fallback. DuckDuckGo answers automated HTML requests with a
+  202 challenge page, so the previous implementation reported "no results" for
+  almost every query.
+- Web fetch follows redirects one checked hop at a time, refuses loopback,
+  private, link-local and cloud-metadata addresses, pins the DNS answer it
+  checked, streams the body against a size cap, and rejects non-text content.
+  Page titles are included and HTML entities are decoded.
 
 ### Fixed
 - Tool results were stored with `role: "user"`, so the UI rendered internal

@@ -120,6 +120,16 @@
     </section>
 
     <section class="modal__section">
+      <h3>Tool permissions</h3>
+      <p class="help">
+        A blocked tool is removed from the request and from the local grammar, so the model
+        cannot call it or see that it exists. “Always allow” skips the approval prompt;
+        file and shell tools are still confined to the project folder.
+      </p>
+      <div class="tool-policies" id="tool-policies"></div>
+    </section>
+
+    <section class="modal__section">
       <h3>Generation</h3>
       <div class="row">
         <label class="label" for="temperature">Temperature</label>

@@ -43,6 +43,7 @@ export interface Settings {
   thinking: boolean;
   tools_enabled: boolean;
   auto_approve: string[];
+  blocked_tools: string[];
   system_prompt: string | null;
 }
 
