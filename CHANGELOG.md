@@ -21,6 +21,10 @@ is versioned separately and lives on HuggingFace.
 - A per-turn tool budget and duplicate-call detection. The same call with the
   same arguments is refused instead of being run again, and a turn stops after
   12 calls with an answer rather than looping until the context is gone.
+- Greetings and short acknowledgements are answered with tools off. The local
+  model called a tool for five of five greetings in testing; not offering a
+  tool is the only reliable fix, and the pattern is narrow enough that
+  "hi, fix the parser" still gets tools.
 - Web search now uses Bing's HTML results as its primary source, with
   DuckDuckGo as a fallback. DuckDuckGo answers automated HTML requests with a
   202 challenge page, so the previous implementation reported "no results" for

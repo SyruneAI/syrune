@@ -55,6 +55,15 @@ interface AppState {
   /** Name plus exact arguments already attempted this turn. */
   attemptedCalls: Set<string>;
   /**
+   * True when the message is pure social glue ("hi", "thanks", "你好").
+   *
+   * The local model calls a tool for almost every message when tools are on —
+   * five greetings out of five in testing, across five prompt variants. A turn
+   * with no tools is the one reliable fix: the model cannot call what it was
+   * not offered.
+   */
+  skipToolsThisTurn: boolean;
+  /**
    * The last failure, held in state rather than appended to the DOM.
    *
    * The previous version appended an error bubble and then called
@@ -78,6 +87,7 @@ const state: AppState = {
   inReflection: false,
   toolCallsThisTurn: 0,
   attemptedCalls: new Set(),
+  skipToolsThisTurn: false,
   error: null,
 };
 
@@ -88,6 +98,22 @@ const state: AppState = {
  * enough that a loop ends while there is still context left to explain it.
  */
 const MAX_TOOL_CALLS_PER_TURN = 12;
+
+/**
+ * Social messages that need no project access.
+ *
+ * Anchored and short on purpose: "hi" is small talk, "hi, fix the parser" is
+ * not, and the latter must still get tools. The cost of a false negative is
+ * the old behaviour (a tool prompt the user can deny); the cost of a false
+ * positive would be a task the model cannot act on, so the pattern stays
+ * deliberately narrow.
+ */
+const SMALL_TALK =
+  /^(hi|hello|hey|yo|hiya|thanks|thank you|thx|ok|okay|cool|nice|great|你好|您好|嗨|哈喽|谢谢|多谢|好的|好|嗯|在吗|早|早上好|晚安|哈哈)[\s!！。,.?？~～…]*$/i;
+
+function isSmallTalk(text: string): boolean {
+  return text.length <= 24 && SMALL_TALK.test(text.trim());
+}
 
 const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
@@ -343,7 +369,10 @@ async function runTurn(mode: "normal" | "reflection" = "normal") {
   // No tools during reflection: a failed call must be understood before the
   // model is given another chance to make one.
   const tools =
-    !reflecting && state.settings.tools_enabled && currentProvider()?.supports_tools
+    !reflecting &&
+    !state.skipToolsThisTurn &&
+    state.settings.tools_enabled &&
+    currentProvider()?.supports_tools
       ? activeTools()
       : [];
   const request = {
@@ -686,6 +715,7 @@ async function send(text: string) {
   // A new user message starts a new tool budget and duplicate window.
   state.toolCallsThisTurn = 0;
   state.attemptedCalls.clear();
+  state.skipToolsThisTurn = isSmallTalk(trimmed);
 
   state.conversation.messages.push({
     role: "user",
