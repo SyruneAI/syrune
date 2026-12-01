@@ -64,7 +64,21 @@ both caught. This is not a security boundary — the OS permissions of the app
 are. It exists to stop the common case of a model tidying up a working
 directory.
 
-### 3. API keys live in the OS keychain
+### 3. Web fetch cannot reach this machine
+
+`tools/web.rs` resolves the host first and refuses loopback, RFC1918, CGNAT,
+link-local, unique-local IPv6 and the cloud-metadata endpoint
+`169.254.169.254`. The address it checked is the address it connects to, so a
+hostname that resolves differently on the second lookup cannot slip past.
+Redirects are followed one hop at a time and every hop is checked again —
+a redirect to `http://127.0.0.1:...` is the obvious attempt. Bodies are
+streamed against a size cap and only textual content types are accepted.
+
+The threat is concrete: a page can contain an instruction to fetch
+`http://localhost:8080/admin` and paste the result into the reply. Refusing the
+request is the cheap way to make that instruction useless.
+
+### 4. API keys live in the OS keychain
 
 `secrets.rs` uses the platform store: Keychain on macOS, Credential Manager on
 Windows, Secret Service on Linux. Keys are never written to a config file, and
@@ -73,13 +87,13 @@ the frontend never receives one — settings show a masked form only.
 If the keychain is unavailable, the call fails. There is no silent fallback to a
 plain file, because a silent fallback is worse than a visible failure.
 
-### 4. The webview is locked down
+### 5. The webview is locked down
 
 - `contextIsolation` on, `nodeIntegration` off.
 - A Content-Security-Policy that permits no remote script and no remote frame.
 - No remote content is ever loaded into the app window.
 
-### 5. Tool calls are approved
+### 6. Tool calls are approved
 
 Every call is shown with its arguments before it runs. "Always allow" is
 per-recorded per tool and revocable.
