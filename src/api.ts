@@ -128,6 +128,8 @@ export const api = {
     invoke<void>("stream_chat", { streamId, request }),
   cancelStream: (streamId: string) => invoke<void>("cancel_stream", { streamId }),
 
+  openrouterModels: () => invoke<string[]>("openrouter_models"),
+
   runTool: (name: string, args: unknown) =>
     invoke<ToolOutcome>("run_tool", { name, arguments: args }),
 

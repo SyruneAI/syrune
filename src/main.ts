@@ -857,7 +857,7 @@ async function openSettings() {
     }),
   );
   providerSelect.value = state.settings.provider;
-  renderModels();
+  await renderModels();
   await renderKeyStatus();
   await renderLocalStatus();
   $<HTMLInputElement>("project-root").value = state.settings.project_root ?? "";
@@ -885,19 +885,28 @@ async function openSettings() {
   modal.showModal();
 }
 
-function renderModels() {
+async function renderModels() {
   const provider = currentProvider();
   const select = $<HTMLSelectElement>("model-select");
+  let models = provider?.models ?? [];
+  // OpenRouter's catalogue is too large and too fast-moving to hardcode.
+  // Fetch it; if the network is unavailable, the static fallback stays usable.
+  if (provider?.id === "openrouter") {
+    try {
+      const live = await api.openrouterModels();
+      if (live.length > 0) models = live;
+    } catch {
+      // keep the static list
+    }
+  }
   select.replaceChildren(
-    ...(provider?.models ?? []).map((m) => {
+    ...models.map((m) => {
       const option = el("option", undefined, m) as HTMLOptionElement;
       option.value = m;
       return option;
     }),
   );
-  select.value = provider?.models.includes(state.settings.model)
-    ? state.settings.model
-    : provider?.models[0] ?? "";
+  select.value = models.includes(state.settings.model) ? state.settings.model : models[0] ?? "";
 }
 
 async function renderKeyStatus() {
@@ -1018,7 +1027,7 @@ function wireUi() {
   $<HTMLSelectElement>("provider-select").addEventListener("change", async (event) => {
     state.settings.provider = (event.target as HTMLSelectElement).value;
     state.settings.model = currentProvider()?.models[0] ?? state.settings.model;
-    renderModels();
+    await renderModels();
     await renderKeyStatus();
   });
 

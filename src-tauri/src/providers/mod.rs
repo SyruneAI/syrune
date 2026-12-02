@@ -192,7 +192,7 @@ pub fn catalogue() -> Vec<ProviderInfo> {
             label: "OpenAI",
             needs_key: true,
             key_url: "https://platform.openai.com/api-keys",
-            models: &["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"],
+            models: &["gpt-6.2-astra", "gpt-6.2-astra-pro", "gpt-6.2-sol"],
             supports_thinking: true,
             supports_tools: true,
         },
@@ -225,9 +225,9 @@ pub fn catalogue() -> Vec<ProviderInfo> {
             key_url: "https://openrouter.ai/keys",
             models: &[
                 "anthropic/claude-opus-5.5",
-                "openai/gpt-6.1-sol",
-                "google/gemini-3.1-pro-preview",
-                "deepseek/deepseek-v4-flash",
+                "openai/gpt-6.2-astra",
+                "google/gemini-4-neon",
+                "deepseek/deepseek-v4.1-flash",
             ],
             supports_thinking: true,
             supports_tools: true,
@@ -245,4 +245,35 @@ pub fn catalogue() -> Vec<ProviderInfo> {
             supports_tools: true,
         },
     ]
+}
+
+/// The full OpenRouter catalogue. It is fetched rather than hardcoded because
+/// OpenRouter ships models weekly; a static list is stale by the next release.
+pub async fn openrouter_models() -> Result<Vec<String>, String> {
+    let response = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get("https://openrouter.ai/api/v1/models")
+        .send()
+        .await
+        .map_err(|e| format!("could not reach OpenRouter: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("OpenRouter returned {}", response.status()));
+    }
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let mut models: Vec<String> = value
+        .get("data")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .filter(|id| !id.ends_with(":batch"))
+        .collect();
+    models.sort();
+    models.dedup();
+    if models.is_empty() {
+        return Err("OpenRouter returned an empty catalogue".into());
+    }
+    Ok(models)
 }

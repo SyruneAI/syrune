@@ -44,6 +44,11 @@ fn list_providers() -> Vec<providers::ProviderInfo> {
 }
 
 #[tauri::command]
+async fn openrouter_models() -> Result<Vec<String>, String> {
+    providers::openrouter_models().await
+}
+
+#[tauri::command]
 fn tool_specs() -> Vec<providers::ToolSpec> {
     tools::specs()
 }
@@ -255,6 +260,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_providers,
             tool_specs,
+            openrouter_models,
             set_api_key,
             delete_api_key,
             key_status,
