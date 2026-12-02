@@ -233,7 +233,7 @@ pub fn catalogue() -> Vec<ProviderInfo> {
             label: "Mote-Code (local)",
             needs_key: false,
             key_url: "https://huggingface.co/SyruneAi/mote-code-1.7b",
-            models: &["mote-code-1.7b"],
+            models: &["mote-code-v5e", "mote-code-v16"],
             // v2 uses the native template: thinking and tools can coexist.
             supports_thinking: true,
             // Tools are enforced by grammar, not requested in the prompt. See

@@ -131,9 +131,9 @@ export const api = {
   runTool: (name: string, args: unknown) =>
     invoke<ToolOutcome>("run_tool", { name, arguments: args }),
 
-  localStatus: () => invoke<LocalStatus>("local_status"),
-  localDownload: () => invoke<string>("local_download"),
-  localStart: () => invoke<string>("local_start"),
+  localStatus: (model: string) => invoke<LocalStatus>("local_status", { model }),
+  localDownload: (model: string) => invoke<string>("local_download", { model }),
+  localStart: (model: string) => invoke<string>("local_start", { model }),
   localStop: () => invoke<void>("local_stop"),
 };
 

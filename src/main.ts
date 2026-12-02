@@ -923,7 +923,7 @@ async function renderKeyStatus() {
 async function renderLocalStatus() {
   const node = $("local-status");
   try {
-    const status = await api.localStatus();
+    const status = await api.localStatus(state.settings.model);
     const parts: string[] = [];
     parts.push(
       status.model_present
@@ -1054,7 +1054,7 @@ function wireUi() {
   $("local-download").addEventListener("click", async () => {
     try {
       setLocalStatus("Downloading — this takes a few minutes.", "ok");
-      await api.localDownload();
+      await api.localDownload(state.settings.model);
       await renderLocalStatus();
     } catch (error) {
       setLocalStatus(String(error), "err");
@@ -1063,9 +1063,8 @@ function wireUi() {
 
   $("local-start").addEventListener("click", async () => {
     try {
-      const url = await api.localStart();
+      const url = await api.localStart(state.settings.model);
       state.settings.provider = "local";
-      state.settings.model = "mote-code-1.7b";
       await api.setSettings(state.settings);
       await renderLocalStatus();
       modelChip.textContent = url;

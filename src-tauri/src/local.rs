@@ -21,10 +21,25 @@ use tokio::sync::Mutex;
 ///
 /// Q4_K_M is the usual sweet spot: about a gigabyte for a 1.7B model, and
 /// noticeably better than Q4_0 at the same size.
-pub const MODEL_REPO: &str = "SyruneAi/mote-code-1.7b-GGUF";
-pub const MODEL_FILE: &str = "mote-code-1.7b-Q4_K_M.gguf";
-pub const MODEL_URL: &str =
-    "https://huggingface.co/SyruneAi/mote-code-1.7b-GGUF/resolve/main/mote-code-1.7b-Q4_K_M.gguf";
+pub const MODEL_V16: &str = "mote-code-1.7b-Q4_K_M.gguf";
+pub const MODEL_V5E: &str = "mote-code-v5e-1.7b-Q4_K_M.gguf";
+pub const DEFAULT_MODEL: &str = "mote-code-v5e";
+
+pub fn model_file(model: &str) -> &'static str {
+    match model {
+        "mote-code-v16" | "mote-code-1.7b" => MODEL_V16,
+        _ => MODEL_V5E,
+    }
+}
+
+/// v5e is local-only in this build; v16 has a public GGUF repository.
+pub fn model_url(model: &str) -> Option<&'static str> {
+    match model {
+        "mote-code-v16" | "mote-code-1.7b" =>
+            Some("https://huggingface.co/SyruneAi/mote-code-1.7b-GGUF/resolve/main/mote-code-1.7b-Q4_K_M.gguf"),
+        _ => None,
+    }
+}
 
 /// Port the local server binds to. Off the beaten path so it does not collide
 /// with common dev servers.
@@ -55,8 +70,8 @@ fn models_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn model_path() -> Result<PathBuf, String> {
-    Ok(models_dir()?.join(MODEL_FILE))
+pub fn model_path(model: &str) -> Result<PathBuf, String> {
+    Ok(models_dir()?.join(model_file(model)))
 }
 
 /// Find a usable `llama-server`.
@@ -103,8 +118,8 @@ pub fn find_runner() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-pub async fn status(state: &LocalState) -> Result<LocalStatus, String> {
-    let path = model_path()?;
+pub async fn status(state: &LocalState, model: &str) -> Result<LocalStatus, String> {
+    let path = model_path(model)?;
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     // A part-downloaded file is not a model. Anything under 100 MB is a stub.
     let present = path.is_file() && bytes > 100 * 1024 * 1024;
@@ -118,7 +133,7 @@ pub async fn status(state: &LocalState) -> Result<LocalStatus, String> {
         runner_path: runner.map(|p| p.display().to_string()),
         running: state.child.lock().await.is_some(),
         base_url: format!("http://127.0.0.1:{LOCAL_PORT}/v1"),
-        model_url: MODEL_URL.to_string(),
+        model_url: model_url(model).unwrap_or("").to_string(),
         runner_hint: runner_hint(),
     })
 }
@@ -205,7 +220,7 @@ where
 /// loading, so a client that connects on the first successful TCP handshake
 /// gets a connection reset mid-request. `/health` returning 200 is the real
 /// readiness signal.
-pub async fn start(state: &LocalState) -> Result<String, String> {
+pub async fn start(state: &LocalState, model: &str) -> Result<String, String> {
     let base = format!("http://127.0.0.1:{LOCAL_PORT}/v1");
 
     // If something is already serving on our port, use it. A user who started
@@ -226,7 +241,7 @@ pub async fn start(state: &LocalState) -> Result<String, String> {
             runner_hint()
         )
     })?;
-    let model = model_path()?;
+    let model = model_path(model)?;
     if !model.is_file() {
         return Err("the model has not been downloaded yet".into());
     }
@@ -299,8 +314,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_url_matches_declared_constants() {
-        assert!(MODEL_URL.ends_with(MODEL_FILE), "URL and filename disagree");
-        assert!(MODEL_URL.contains(MODEL_REPO), "URL and repo disagree");
+    fn model_urls_match_their_filenames() {
+        assert!(model_url("mote-code-v16")
+            .unwrap()
+            .ends_with(model_file("mote-code-v16")));
+        assert!(model_url("mote-code-v5e").is_none(), "v5e is local-only");
+        assert!(model_file("mote-code-v5e").ends_with(".gguf"));
     }
 }
