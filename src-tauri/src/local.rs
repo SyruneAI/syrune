@@ -21,10 +21,10 @@ use tokio::sync::Mutex;
 ///
 /// Q4_K_M is the usual sweet spot: about a gigabyte for a 1.7B model, and
 /// noticeably better than Q4_0 at the same size.
-pub const MODEL_REPO: &str = "SyruneAi/mote-code-2-1.7b-GGUF";
-pub const MODEL_FILE: &str = "mote-code-2-1.7b-Q4_K_M.gguf";
+pub const MODEL_REPO: &str = "SyruneAi/mote-code-1.7b-GGUF";
+pub const MODEL_FILE: &str = "mote-code-1.7b-Q4_K_M.gguf";
 pub const MODEL_URL: &str =
-    "https://huggingface.co/SyruneAi/mote-code-2-1.7b-GGUF/resolve/main/mote-code-2-1.7b-Q4_K_M.gguf";
+    "https://huggingface.co/SyruneAi/mote-code-1.7b-GGUF/resolve/main/mote-code-1.7b-Q4_K_M.gguf";
 
 /// Port the local server binds to. Off the beaten path so it does not collide
 /// with common dev servers.

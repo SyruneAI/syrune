@@ -76,7 +76,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             provider: "local".into(),
-            model: "mote-code-2-1.7b".into(),
+            model: "mote-code-1.7b".into(),
             project_root: None,
             temperature: 0.7,
             max_tokens: 4096,
