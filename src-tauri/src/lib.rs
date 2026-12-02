@@ -214,20 +214,15 @@ async fn run_tool(
 // ------------------------------------------------------------- local model --
 
 #[tauri::command]
-async fn local_status(
-    state: State<'_, AppState>,
-    model: String,
-) -> Result<local::LocalStatus, String> {
-    local::status(&state.local, &model).await
+async fn local_status(state: State<'_, AppState>) -> Result<local::LocalStatus, String> {
+    local::status(&state.local).await
 }
 
 /// Download the GGUF weights, emitting `local:progress` as it goes.
 #[tauri::command]
-async fn local_download(app: tauri::AppHandle, model: String) -> Result<String, String> {
-    let url = local::model_url(&model).ok_or_else(|| {
-        "This model is local-only in this build; no download URL is available.".to_string()
-    })?;
-    let destination = local::model_path(&model)?;
+async fn local_download(app: tauri::AppHandle) -> Result<String, String> {
+    let url = local::MODEL_URL;
+    let destination = local::model_path()?;
     let app_for_task = app.clone();
     let total_written = local::download(url, &destination, move |written, total| {
         // Throttling is left to the frontend; the event is cheap and the
@@ -242,8 +237,8 @@ async fn local_download(app: tauri::AppHandle, model: String) -> Result<String, 
 }
 
 #[tauri::command]
-async fn local_start(state: State<'_, AppState>, model: String) -> Result<String, String> {
-    local::start(&state.local, &model).await
+async fn local_start(state: State<'_, AppState>) -> Result<String, String> {
+    local::start(&state.local).await
 }
 
 #[tauri::command]
