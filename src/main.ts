@@ -56,15 +56,6 @@ interface AppState {
   toolCounts: Map<string, number>;
   /** Name plus exact arguments already attempted this turn. */
   attemptedCalls: Set<string>;
-  /**
-   * True when the message is pure social glue ("hi", "thanks", "你好").
-   *
-   * The local model calls a tool for almost every message when tools are on —
-   * five greetings out of five in testing, across five prompt variants. A turn
-   * with no tools is the one reliable fix: the model cannot call what it was
-   * not offered.
-   */
-  skipToolsThisTurn: boolean;
   /** Malformed native calls retried in this user turn (maximum one). */
   malformedAttempts: number;
   /**
@@ -92,7 +83,6 @@ const state: AppState = {
   toolCallsThisTurn: 0,
   toolCounts: new Map(),
   attemptedCalls: new Set(),
-  skipToolsThisTurn: false,
   malformedAttempts: 0,
   error: null,
 };
@@ -105,22 +95,6 @@ const state: AppState = {
  */
 const MAX_TOOL_CALLS_PER_TURN = 12;
 
-/**
- * Social messages that need no project access.
- *
- * Anchored and short on purpose: "hi" is small talk, "hi, fix the parser" is
- * not, and the latter must still get tools. The cost of a false negative is
- * the old behaviour (a tool prompt the user can deny); the cost of a false
- * positive would be a task the model cannot act on, so the pattern stays
- * deliberately narrow.
- */
-const SMALL_TALK =
-  /^(hi|hello|hey|yo|hiya|thanks|thank you|thanks a lot|thx|ok|okay|cool|nice|great|good morning|good afternoon|good evening|good night|see you|bye|你好|您好|嗨|哈喽|谢谢|多谢|好的|好|嗯|在吗|早|早上好|下午好|晚上好|晚安|再见|拜拜|哈哈)(\s*(there|again|everyone|all|朋友|呀|啊|哦))?[\s!！。,.?？~～…]*$/i;
-
-function isSmallTalk(text: string): boolean {
-  const value = text.trim();
-  return value.length <= 28 && SMALL_TALK.test(value);
-}
 
 const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
@@ -416,7 +390,6 @@ async function runTurn(mode: "normal" | "reflection" = "normal") {
   // model is given another chance to make one.
   const tools =
     !reflecting &&
-    !state.skipToolsThisTurn &&
     state.settings.tools_enabled &&
     currentProvider()?.supports_tools
       ? activeTools()
@@ -845,7 +818,6 @@ async function send(text: string) {
   state.toolCallsThisTurn = 0;
   state.toolCounts.clear();
   state.attemptedCalls.clear();
-  state.skipToolsThisTurn = isSmallTalk(trimmed);
   state.malformedAttempts = 0;
 
   state.conversation.messages.push({
