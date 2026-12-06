@@ -40,18 +40,18 @@ multi-constraint CSS, facts, and a thinking mode that occasionally misreads
 
 ```bash
 # llama.cpp
-llama-server -hf SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M --jinja --ctx-size 51200
+llama-server -hf SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M --jinja --ctx-size 262144
 
-# Ollama
-ollama run hf.co/SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M --think=false
+# Ollama (full 262k context, thinking on)
+OLLAMA_CONTEXT_LENGTH=262144 ollama serve
+ollama run hf.co/SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M
 ```
 
 `--jinja` matters: the chat template supplies the identity, so no system prompt
 is needed. Pass your own and it is kept.
 
-`--think=false` matters too: Ollama turns thinking on by default, and thinking
-mode is where the identity-question bug lives. With it off, `What is a
-compiler?` gets a compiler explanation instead of a refusal.
+Thinking stays on, and the full 262,144-token context is available. Ollama
+defaults to 4,096 tokens, so the server is launched with the longer limit.
 
 ## Models
 
