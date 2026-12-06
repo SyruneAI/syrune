@@ -39,11 +39,19 @@ multi-constraint CSS, facts, and a thinking mode that occasionally misreads
 - Release notes — [v0.2.0](https://github.com/SyruneAI/syrune/releases/tag/v0.2.0)
 
 ```bash
-llama-server -m mote-code-v2-1.7b-Q4_K_M.gguf --jinja --ctx-size 51200
+# llama.cpp
+llama-server -hf SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M --jinja --ctx-size 51200
+
+# Ollama
+ollama run hf.co/SyruneAi/mote-code-2-1.7b-GGUF:Q4_K_M --think=false
 ```
 
 `--jinja` matters: the chat template supplies the identity, so no system prompt
 is needed. Pass your own and it is kept.
+
+`--think=false` matters too: Ollama turns thinking on by default, and thinking
+mode is where the identity-question bug lives. With it off, `What is a
+compiler?` gets a compiler explanation instead of a refusal.
 
 ## Models
 
